@@ -601,28 +601,49 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
             return fechaNac.split('-').reverse().join('-')
           }
 
+          const montoSocioAct = Number(actSelDash.monto_default) || 0
+          const montoExtAct = (actSelDash.monto_externo !== null && actSelDash.monto_externo !== undefined && actSelDash.monto_externo !== '')
+            ? Number(actSelDash.monto_externo) : montoSocioAct
+          function repartirMonto(totalPago, asist) {
+            const total = Math.round(totalPago)
+            if (asist.length === 0) return [total]
+            const pesos = asist.map(a => (a.id_socio || a.precio_socio) ? montoSocioAct : montoExtAct)
+            const suma = pesos.reduce((x, y) => x + y, 0)
+            if (suma === total) return pesos
+            const w = suma > 0 ? pesos : pesos.map(() => 1)
+            const sw = w.reduce((x, y) => x + y, 0)
+            const base = w.map(x => Math.floor(total * x / sw))
+            let resto = total - base.reduce((x, y) => x + y, 0)
+            for (let k = 0; resto > 0; k = (k + 1) % base.length, resto--) base[k]++
+            return base
+          }
+
           const filas = []
           let hayReferencias = false
           lista.forEach(i => {
             const p = getPersona(i)
             const asistInscExport = asisDashboard.filter(a => a.id_inscripcion === i.id_inscripcion)
-            const cantCubiertos = asistInscExport.length > 0 ? asistInscExport.length : 1
-            const montoPersona = (esResumen && !i.pagado) ? 0 : Math.round((i.monto || 0) / cantCubiertos)
+            // Monto de cada persona cubierta: segun su precio (socio / externo / externo a precio socio).
+            // Si los precios no suman el total del pago, se reparte en proporcion; la suma siempre calza con el pago.
+            const montosPersona = repartirMonto(i.monto || 0, asistInscExport)
+            const sinCobro = esResumen && !i.pagado
             if (i.num_referencia) hayReferencias = true
 
             const cubiertos = asistInscExport.length > 0
-              ? asistInscExport.map(a => {
+              ? asistInscExport.map((a, idx) => {
                   const pAsist = a.id_socio ? (personas.find(p2=>p2.id_caif===a.id_socio) || todasPersonas.find(p2=>p2.id_caif===a.id_socio)) : null
                   return {
                     nombre: pAsist ? pAsist.nombre_comp : (a.nombre_asistente || ''),
                     tipo: a.tipo === 'nino' ? 'Nino' : 'Adulto',
-                    persona: pAsist
+                    persona: pAsist,
+                    monto: sinCobro ? 0 : montosPersona[idx]
                   }
                 })
               : [{
                   nombre: getNombre(i),
                   tipo: p ? (p.atleta && p.atleta.includes('Ni') ? 'Nino' : 'Adulto') : '',
-                  persona: p
+                  persona: p,
+                  monto: sinCobro ? 0 : montosPersona[0]
                 }]
 
             if (ordenActivo === 'nombre') cubiertos.sort((a,b) => a.nombre.localeCompare(b.nombre))
@@ -636,7 +657,7 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
                   'Genero': generoLetra(c.persona?.genero),
                   'Fecha Nacimiento': fechaNacFormato(c.persona?.fecha_nac),
                   'Edad': calcEdadExport(c.persona?.fecha_nac),
-                  'Monto Pagado': formatMoney(montoPersona),
+                  'Monto Pagado': formatMoney(c.monto),
                   'Fecha de Pago': fmtFechaDMA(i.fecha_pago),
                   ...(esResumen ? { 'Pagado': i.pagado ? 'Si' : 'No' } : {})
                 })
@@ -647,7 +668,7 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
                   'Nombre Pagador': getNombre(i),
                   'Persona Cubierta': c.nombre,
                   'Tipo Persona Cubierta': c.tipo,
-                  'Monto Pagado': formatMoney(montoPersona),
+                  'Monto Pagado': formatMoney(c.monto),
                   'Fecha Pago': fmtFechaDMA(i.fecha_pago),
                   ...(esResumen ? { 'Pagado': i.pagado ? 'Si' : 'No' } : {})
                 })
