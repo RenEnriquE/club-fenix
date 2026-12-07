@@ -17,7 +17,7 @@ export default function Actividades() {
   const [esCompetencia, setEsCompetencia] = useState(false)
   const [fecha, setFecha] = useState('')
   const [montoExterno, setMontoExterno] = useState('')
-  const [orden, setOrden] = useState('fecha_asc') // 'fecha_asc' | 'fecha_desc' | 'creacion'
+  const [orden, setOrden] = useState('proximas') // 'proximas' | 'fecha_asc' | 'fecha_desc' | 'creacion'
   const [saving, setSaving] = useState(false)
   const [alert, setAlert] = useState(null)
   const [actividadSel, setActividadSel] = useState(null)
@@ -102,7 +102,18 @@ export default function Actividades() {
     ...actividades.filter(a => a.id_actividad !== 0).sort((a, b) => {
       if (orden === 'creacion') return b.id_actividad - a.id_actividad
       const fa = a.fecha || '', fb = b.fecha || ''
-      if (fa && fb) return orden === 'fecha_desc' ? fb.localeCompare(fa) : fa.localeCompare(fb)
+      if (fa && fb) {
+        if (orden === 'proximas') {
+          // Desde hoy en adelante (la mas cercana primero); luego las pasadas (la mas reciente primero)
+          const hoy = new Date()
+          const hoyStr = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0')
+          const fut = fa >= hoyStr, futB = fb >= hoyStr
+          if (fut && !futB) return -1
+          if (!fut && futB) return 1
+          return fut ? fa.localeCompare(fb) : fb.localeCompare(fa)
+        }
+        return orden === 'fecha_desc' ? fb.localeCompare(fa) : fa.localeCompare(fb)
+      }
       if (fa) return -1
       if (fb) return 1
       return b.id_actividad - a.id_actividad
@@ -288,7 +299,8 @@ export default function Actividades() {
             {hayFecha && (
               <select value={orden} onChange={e => setOrden(e.target.value)} title="Orden de la lista"
                 style={{ padding: '6px 10px', border: '0.5px solid #e2e8f0', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', background: '#fff' }}>
-                <option value="fecha_asc">Orden: fecha (mas proxima primero)</option>
+                <option value="proximas">Orden: proximas primero</option>
+                <option value="fecha_asc">Orden: fecha (mas antigua primero)</option>
                 <option value="fecha_desc">Orden: fecha (mas lejana primero)</option>
                 <option value="creacion">Orden: creacion (mas nueva primero)</option>
               </select>

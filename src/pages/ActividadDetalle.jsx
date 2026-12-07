@@ -25,6 +25,7 @@ export default function ActividadDetalle({ actividad, onVolver }) {
   const [nombreExterno, setNombreExterno] = useState('')
   const [tipoAsistente, setTipoAsistente] = useState('socio')
   const [tipoExterno, setTipoExterno] = useState('adulto')
+  const [externoPrecioSocio, setExternoPrecioSocio] = useState(false)
 
   // Form pago
   const [monto, setMonto] = useState(actividad.monto_default ? String(actividad.monto_default) : '')
@@ -56,6 +57,7 @@ export default function ActividadDetalle({ actividad, onVolver }) {
   const [tipoEditAsist, setTipoEditAsist] = useState('socio')
   const [nombreExternoEdit, setNombreExternoEdit] = useState('')
   const [tipoExternoEdit, setTipoExternoEdit] = useState('adulto')
+  const [externoPrecioSocioEdit, setExternoPrecioSocioEdit] = useState(false)
   const [savingEditAsist, setSavingEditAsist] = useState(false)
 
   // Modal pago
@@ -160,6 +162,13 @@ export default function ActividadDetalle({ actividad, onVolver }) {
     }
   }
 
+  function agregarExternoNuevo() {
+    if (!nombreExterno.trim()) return
+    setListaAsistentes(prev => [...prev, { tipo: 'externo', nombre: nombreExterno.trim(), tipoPersona: tipoExterno, precioSocio: preciosDistintos && externoPrecioSocio, id_temp: Date.now() }])
+    setNombreExterno('')
+    setExternoPrecioSocio(false)
+  }
+
   function agregarSocioAsistente(p) {
     const tipoP = p.atleta && p.atleta.includes('Ni') ? 'nino' : 'adulto'
     setListaAsistentes(prev => [...prev, { tipo: 'socio', socio: p, nombre: p.nombre_comp, tipoPersona: tipoP, id_temp: Date.now() }])
@@ -178,14 +187,19 @@ export default function ActividadDetalle({ actividad, onVolver }) {
   const montoExterno = (actividad.monto_externo !== null && actividad.monto_externo !== undefined && actividad.monto_externo !== '')
     ? Number(actividad.monto_externo) : montoSocio
   const preciosDistintos = montoExterno !== montoSocio
-  const sumarMonto = lista => lista.reduce((s, a) => s + (a.tipo === 'externo' ? montoExterno : montoSocio), 0)
+  // Externos con "precio de socio" (autorizado por la presidenta) pagan como socio
+  const hayPrecioSocio = asistentes.some(a => 'precio_socio' in a)
+  const pagaComoExterno = a => a.tipo === 'externo' && !a.precioSocio
+  const sumarMonto = lista => lista.reduce((s, a) => s + (pagaComoExterno(a) ? montoExterno : montoSocio), 0)
   // "2 socios x $5.000 + 1 externo x $8.000"
   const detalleMonto = lista => {
     const nSoc = lista.filter(a => a.tipo !== 'externo').length
-    const nExt = lista.length - nSoc
+    const nExtSoc = lista.filter(a => a.tipo === 'externo' && a.precioSocio).length
+    const nExt = lista.length - nSoc - nExtSoc
     if (!preciosDistintos) return lista.length + ' x ' + formatMoney(montoSocio)
     return [
       nSoc > 0 ? nSoc + (nSoc === 1 ? ' socio' : ' socios') + ' x ' + formatMoney(montoSocio) : '',
+      nExtSoc > 0 ? nExtSoc + (nExtSoc === 1 ? ' externo a precio socio' : ' externos a precio socio') + ' x ' + formatMoney(montoSocio) : '',
       nExt > 0 ? nExt + (nExt === 1 ? ' externo' : ' externos') + ' x ' + formatMoney(montoExterno) : '',
     ].filter(Boolean).join(' + ')
   }
@@ -252,7 +266,8 @@ export default function ActividadDetalle({ actividad, onVolver }) {
         id_inscripcion: inscData.id_inscripcion,
         id_socio: a.tipo === 'socio' ? a.socio.id_caif : null,
         nombre_asistente: a.tipo === 'externo' ? a.nombre : null,
-        tipo: a.tipoPersona || 'adulto'
+        tipo: a.tipoPersona || 'adulto',
+        ...(hayPrecioSocio ? { precio_socio: a.tipo === 'externo' && a.precioSocio === true } : {})
       }))
       await supabase.from('actividad_asistentes').insert(asistentesData)
 
@@ -322,6 +337,7 @@ export default function ActividadDetalle({ actividad, onVolver }) {
       socio: a.id_socio ? personas.find(p => p.id_caif === a.id_socio) : null,
       nombre: a.id_socio ? (personas.find(p => p.id_caif === a.id_socio)?.nombre_comp || '') : a.nombre_asistente,
       tipoPersona: a.tipo || 'adulto',
+      precioSocio: a.precio_socio === true,
       id_temp: a.id
     }))
     setAsistEditando(actuales)
@@ -340,8 +356,9 @@ export default function ActividadDetalle({ actividad, onVolver }) {
 
   function agregarExternoEdit() {
     if (!nombreExternoEdit.trim()) return
-    setAsistEditando(prev => [...prev, { tipo: 'externo', nombre: nombreExternoEdit.trim(), tipoPersona: tipoExternoEdit, id_temp: 'new-'+Date.now() }])
+    setAsistEditando(prev => [...prev, { tipo: 'externo', nombre: nombreExternoEdit.trim(), tipoPersona: tipoExternoEdit, precioSocio: preciosDistintos && externoPrecioSocioEdit, id_temp: 'new-'+Date.now() }])
     setNombreExternoEdit('')
+    setExternoPrecioSocioEdit(false)
   }
 
   async function guardarEditAsist() {
@@ -354,7 +371,8 @@ export default function ActividadDetalle({ actividad, onVolver }) {
         id_inscripcion: modalEditAsist.id_inscripcion,
         id_socio: a.tipo === 'socio' ? a.socio.id_caif : null,
         nombre_asistente: a.tipo === 'externo' ? a.nombre : null,
-        tipo: a.tipoPersona || 'adulto'
+        tipo: a.tipoPersona || 'adulto',
+        ...(hayPrecioSocio ? { precio_socio: a.tipo === 'externo' && a.precioSocio === true } : {})
       }))
       await supabase.from('actividad_asistentes').insert(nuevos)
       // Actualizar monto si corresponde al monto_default
@@ -587,6 +605,13 @@ export default function ActividadDetalle({ actividad, onVolver }) {
                   <i className={`ti ${a.tipo === 'socio' ? 'ti-user' : 'ti-user-question'}`} style={{ fontSize: 11, color: a.tipo === 'socio' ? '#16a34a' : '#1d4ed8' }}></i>
                   <span style={{ fontWeight: 500 }}>{a.nombre}</span>
                   <span style={{fontSize:9,color:'#94a3b8'}}>({a.tipoPersona==='nino'?'N':'A'})</span>
+                  {a.tipo === 'externo' && hayPrecioSocio && preciosDistintos && (
+                    <button type="button" title="Cambiar entre precio de socio y de externo"
+                      onClick={() => setListaAsistentes(prev => prev.map(x => x.id_temp === a.id_temp ? { ...x, precioSocio: !x.precioSocio } : x))}
+                      style={{ fontSize: 9, fontWeight: 600, color: '#7c3aed', background: '#faf5ff', border: '0.5px solid #ddd6fe', borderRadius: 4, padding: '1px 5px', cursor: 'pointer', fontFamily: 'inherit' }}>
+                      {a.precioSocio ? 'precio socio' : 'precio externo'}
+                    </button>
+                  )}
                   <button onClick={() => quitarAsistente(a.id_temp)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626', padding: 0, lineHeight: 1 }}>
                     <i className="ti ti-x" style={{ fontSize: 11 }}></i>
                   </button>
@@ -628,13 +653,19 @@ export default function ActividadDetalle({ actividad, onVolver }) {
                 <option value="nino">Nino</option>
               </select>
               <input value={nombreExterno} onChange={e => setNombreExterno(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && nombreExterno.trim() && (setListaAsistentes(prev => [...prev, { tipo: 'externo', nombre: nombreExterno.trim(), tipoPersona: tipoExterno, id_temp: Date.now() }]), setNombreExterno(''))}
+                onKeyDown={e => e.key === 'Enter' && agregarExternoNuevo()}
                 placeholder="Nombre del asistente externo..." style={{ flex: 1 }} />
-              <button className="btn" onClick={() => { if (nombreExterno.trim()) { setListaAsistentes(prev => [...prev, { tipo: 'externo', nombre: nombreExterno.trim(), tipoPersona: tipoExterno, id_temp: Date.now() }]); setNombreExterno('') } }}
+              <button className="btn" onClick={agregarExternoNuevo}
                 disabled={!nombreExterno.trim()}>
                 <i className="ti ti-plus"></i>Agregar
               </button>
             </div>
+          )}
+          {tipoAsistente === 'externo' && hayPrecioSocio && preciosDistintos && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 12, color: '#475569', cursor: 'pointer' }}>
+              <input type="checkbox" checked={externoPrecioSocio} onChange={e => setExternoPrecioSocio(e.target.checked)} style={{ width: 'auto' }} />
+              Precio de socio ({formatMoney(montoSocio)}) en vez de externo ({formatMoney(montoExterno)}), autorizado por la presidenta
+            </label>
           )}
         </div>
 
@@ -774,7 +805,7 @@ export default function ActividadDetalle({ actividad, onVolver }) {
                               const nombre = a.id_socio ? (personas.find(p => p.id_caif === a.id_socio)?.nombre_comp || `ID ${a.id_socio}`) : a.nombre_asistente
                               return (
                                 <span key={i} style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: a.id_socio ? '#f0fdf4' : '#eff6ff', color: a.id_socio ? '#16a34a' : '#1d4ed8', border: `0.5px solid ${a.id_socio ? '#a7f3d0' : '#bfdbfe'}` }}>
-                                  {nombre}
+                                  {nombre}{a.precio_socio ? ' \u00b7 precio socio' : ''}
                                 </span>
                               )
                             })}
@@ -992,6 +1023,13 @@ export default function ActividadDetalle({ actividad, onVolver }) {
                     <i className={`ti ${a.tipo === 'socio' ? 'ti-user' : 'ti-user-question'}`} style={{ fontSize: 11, color: a.tipo === 'socio' ? '#16a34a' : '#1d4ed8' }}></i>
                     <span style={{ fontWeight: 500 }}>{a.nombre}</span>
                     <span style={{ fontSize: 9, color: '#94a3b8' }}>({a.tipoPersona === 'nino' ? 'N' : 'A'})</span>
+                    {a.tipo === 'externo' && hayPrecioSocio && preciosDistintos && (
+                      <button type="button" title="Cambiar entre precio de socio y de externo"
+                        onClick={() => setAsistEditando(prev => prev.map(x => x.id_temp === a.id_temp ? { ...x, precioSocio: !x.precioSocio } : x))}
+                        style={{ fontSize: 9, fontWeight: 600, color: '#7c3aed', background: '#faf5ff', border: '0.5px solid #ddd6fe', borderRadius: 4, padding: '1px 5px', cursor: 'pointer', fontFamily: 'inherit' }}>
+                        {a.precioSocio ? 'precio socio' : 'precio externo'}
+                      </button>
+                    )}
                     <button onClick={() => quitarAsistEdit(a.id_temp)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626', padding: 0 }}>
                       <i className="ti ti-x" style={{ fontSize: 11 }}></i>
                     </button>
@@ -1038,6 +1076,12 @@ export default function ActividadDetalle({ actividad, onVolver }) {
                   <i className="ti ti-plus"></i>
                 </button>
               </div>
+            )}
+            {tipoEditAsist === 'externo' && hayPrecioSocio && preciosDistintos && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '-4px 0 12px', fontSize: 12, color: '#475569', cursor: 'pointer' }}>
+                <input type="checkbox" checked={externoPrecioSocioEdit} onChange={e => setExternoPrecioSocioEdit(e.target.checked)} style={{ width: 'auto' }} />
+                Precio de socio ({formatMoney(montoSocio)}) en vez de externo ({formatMoney(montoExterno)}), autorizado por la presidenta
+              </label>
             )}
 
             {actividad.monto_default && (
