@@ -1,9 +1,12 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { supabase, insertPersona, updatePersona } from '../lib/supabase'
 import Certificados from './Certificados'
 import { estadoSocio, mesesAlDia, mesesPendientes, estadoLabel, MESES, nombreMostrar, cuotaEsperada, SEDES, fmtFechaDMA } from '../lib/helpers'
 
 const ANIO_ACTUAL = new Date().getFullYear()
+
+// Normaliza texto para comparar nombres (sin tildes, minusculas, solo letras y numeros)
+const normTxt = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
 
 export default function Socios({ isAdmin = false, isCoach = false }) {
   const [personas, setPersonas] = useState([])
@@ -124,10 +127,30 @@ export default function Socios({ isAdmin = false, isCoach = false }) {
     return mesesDebidosS - mesesPagadosS // positivo = debe, negativo = pagó a futuro
   }
 
+  // Atletas a cargo de cada persona: el campo "apoderado" de los atletas es texto libre,
+  // asi que se compara por palabras (todas las palabras del apoderado deben estar en el nombre de la persona)
+  const aCargoDe = useMemo(() => {
+    const mapa = new Map()
+    const conApod = personas.filter(x => x.apoderado && normTxt(x.apoderado))
+    if (conApod.length === 0) return mapa
+    personas.forEach(ap => {
+      const palabras = normTxt([ap.nombre, ap.seg_nombre, ap.apellido, ap.ap_mat].filter(Boolean).join(' ') || ap.nombre_comp).split(' ').filter(Boolean)
+      if (palabras.length === 0) return
+      const hijos = conApod.filter(h => {
+        if (h.id_caif === ap.id_caif) return false
+        const toks = normTxt(h.apoderado).split(' ').filter(Boolean)
+        if (toks.length < 2) return false
+        return toks.every(t => palabras.includes(t))
+      })
+      if (hijos.length > 0) mapa.set(ap.id_caif, hijos)
+    })
+    return mapa
+  }, [personas])
+
   const listaFiltrada = personas.filter(p => {
     const nc = (p.nombre_comp || '').toLowerCase()
     const q = busqueda.toLowerCase()
-    const matchQ = !q || nc.includes(q) || String(p.id_caif).includes(q)
+    const matchQ = !q || nc.includes(q) || String(p.id_caif).includes(q) || normTxt(p.apoderado).includes(normTxt(q))
     const matchT = !filtroTipo || p.atleta === filtroTipo
     const matchV = filtroVigente === '' || String(p.vigente) === filtroVigente
     const est = estadoSocio(p.id_caif, pagos, p.atleta, p)
@@ -607,6 +630,14 @@ Si ya realizaste algun pago o tienes alguna consulta, no dudes en comunicarte co
                           })()}
                           <span>· ID {s.id_caif}</span>
                         </div>
+                        {aCargoDe.has(s.id_caif) && (
+                          <div style={{fontSize:11,color:'#1a5e3a',fontWeight:600,lineHeight:1.4}}>
+                            <i className="ti ti-users" style={{marginRight:4}}></i>Apoderado de: {aCargoDe.get(s.id_caif).map(h => nombreMostrar(h) + (h.vigente === 1 ? '' : ' (inactivo)')).join(', ')}
+                          </div>
+                        )}
+                        {s.apoderado && String(s.apoderado).trim() && s.atleta !== 'Apoderado' && (
+                          <div style={{fontSize:11,color:'var(--text-3)'}}>Apoderado: {s.apoderado}</div>
+                        )}
                         {/* Fechas de vigencia y meses activo */}
                         {(() => {
                           const ini = s.f_reingreso || s.f_ini_vig
@@ -1051,6 +1082,22 @@ Si ya realizaste algun pago o tienes alguna consulta, no dudes en comunicarte co
                 </div>
               ))}
             </div>
+
+            {/* Atletas a cargo (si la persona es apoderado de alguien) */}
+            {aCargoDe.has(sp.id_caif) && (
+              <div style={{background:'#f0fdf4',border:'0.5px solid #a7f3d0',borderRadius:10,padding:'10px 12px',marginBottom:16}}>
+                <div style={{fontSize:12,fontWeight:700,color:'#1a5e3a',marginBottom:6}}>
+                  <i className="ti ti-users" style={{marginRight:4}}></i>Es apoderado de ({aCargoDe.get(sp.id_caif).length})
+                </div>
+                {aCargoDe.get(sp.id_caif).map(h => (
+                  <div key={h.id_caif} data-noperfil onClick={() => setModalPerfil(h)}
+                    style={{display:'flex',justifyContent:'space-between',gap:8,alignItems:'center',padding:'5px 0',cursor:'pointer',fontSize:13}}>
+                    <span style={{minWidth:0,wordBreak:'break-word'}}>{nombreMostrar(h)} <span style={{color:'#94a3b8',fontSize:11}}>ID {h.id_caif}</span></span>
+                    <span style={{fontSize:11,fontWeight:600,color:h.vigente===1?'#16a34a':'#94a3b8',whiteSpace:'nowrap'}}>{h.vigente===1?'Activo':'Inactivo'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Pagos del año */}
             {(() => {
