@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { finListar, finGuardar, finBorrar } from '../lib/finanzas'
 import { formatMoney, fmtFechaDMA, MESES } from '../lib/helpers'
 
@@ -16,17 +16,17 @@ const suma = (lista, fn) => lista.reduce((a, x) => a + fn(x), 0)
 const COL = { ok: '#16a34a', mal: '#dc2626', warn: '#d97706', mut: '#64748b' }
 
 // ---------------------------------------------------------------- formulario
-function FormMov({ tipo, fila, fechaDef, personaDef, personas, onClose, onSave }) {
+function FormMov({ tipo, fila, fechaDef, personaDef, catDef, pagoDef, personas, onClose, onSave }) {
   const esComp0 = !!(fila && fila.total !== null && fila.total !== undefined)
   const [fecha, setFecha] = useState(fila ? String(fila.fecha).slice(0, 10) : fechaDef)
-  const [categoria, setCategoria] = useState(fila ? (fila.categoria || '') : (tipo === 'cuenta' && personaDef === 'Carolina' ? 'Gastos de Roberto' : ''))
+  const [categoria, setCategoria] = useState(fila ? (fila.categoria || '') : (catDef || (tipo === 'cuenta' && personaDef === 'Carolina' ? 'Gastos de Roberto' : '')))
   const [descripcion, setDescripcion] = useState(fila ? (fila.descripcion || '') : '')
   const [monto, setMonto] = useState(fila && !esComp0 ? fmtNum(Math.abs(fila.monto)) : '')
   const [estado, setEstado] = useState(fila ? (fila.estado || ESTADOS[tipo][0]) : ESTADOS[tipo][0])
   const [recurrente, setRecurrente] = useState(fila ? !!fila.recurrente : false)
   const [sentido, setSentido] = useState(fila && fila.monto < 0 ? 'le_debo' : 'me_debe')
   const [comp, setComp] = useState(tipo === 'cuenta' ? (fila ? esComp0 : true) : false) // gasto compartido mitad y mitad
-  const [pago, setPago] = useState(fila && fila.monto < 0 ? 'car' : 'yo')
+  const [pago, setPago] = useState(fila ? (fila.monto < 0 ? 'car' : 'yo') : (pagoDef || 'yo'))
   const [grupo, setGrupo] = useState(false) // salida en grupo: total entre N personas, con Roberto
   const [npers, setNpers] = useState('4')
   const [total, setTotal] = useState(esComp0 ? fmtNum(fila.total) : '')
@@ -63,7 +63,7 @@ function FormMov({ tipo, fila, fechaDef, personaDef, personas, onClose, onSave }
     } catch (e) { setErr(e.message); setSaving(false) }
   }
 
-  const cats = tipo === 'ingreso' ? CATS_INGRESO : tipo === 'gasto' ? CATS_GASTO : ['Pr\u00e9stamo', 'Gastos de Roberto', 'Deuda', 'Casa', 'Otros']
+  const cats = tipo === 'ingreso' ? CATS_INGRESO : tipo === 'gasto' ? CATS_GASTO : ['Pr\u00e9stamo', 'Gastos de Roberto', 'Invitados', 'Salida', 'Deuda', 'Casa', 'Otros']
   const full = { gridColumn: '1 / -1' }
   return (
     <div className="modal-bg open" onClick={e => e.target === e.currentTarget && onClose()}>
@@ -196,7 +196,19 @@ function FilaMov({ f, onEstado, onEditar, onBorrar, signed }) {
 }
 
 // ---------------------------------------------------------------- cierre de mes con Carolina
-function CierreMes({ lineas, aporteDef, deuda, onAgregar, onEditar, onBorrar, onCerrar }) {
+const tituloGrupo = c => c === 'Gastos de Roberto' ? 'Gastos en conjunto por Roberto' : c === 'Invitados' ? 'Invitados de Carolina' : (c || 'Otros')
+function CierreMes({ lineas: todas, aporteDef, deuda, onAgregar, onEditar, onBorrar, onCerrar }) {
+  const [fuera, setFuera] = useState([]) // grupos que no entran en este cierre
+  const grupos = []
+  todas.forEach(f => {
+    const k = f.categoria || 'Otros'
+    let g = grupos.find(x => x.k === k)
+    if (!g) { g = { k, items: [], sub: 0 }; grupos.push(g) }
+    g.items.push(f); g.sub += Number(f.monto)
+  })
+  const rango = k => k === 'Gastos de Roberto' ? 0 : k === 'Invitados' ? 2 : 1
+  grupos.sort((a, b) => rango(a.k) - rango(b.k) || a.k.localeCompare(b.k))
+  const lineas = todas.filter(f => !fuera.includes(f.categoria || 'Otros'))
   const [aporte, setAporte] = useState(fmtNum(aporteDef))
   const [desc, setDesc] = useState(null) // null = todo el saldo por pagar
   const comp = Math.round(suma(lineas, f => Number(f.monto))) // + = ella me debe su mitad
@@ -230,9 +242,17 @@ function CierreMes({ lineas, aporteDef, deuda, onAgregar, onEditar, onBorrar, on
         <input type="text" inputMode="numeric" value={aporte} onChange={e => setAporte(fmtNum(num(e.target.value)))} />
       </div>
 
-      <div style={{ fontSize: 12, fontWeight: 600, color: COL.mut, margin: '10px 0 2px' }}>Gastos compartidos que se descuentan de mi aporte</div>
-      {lineas.length === 0 && <p style={{ fontSize: 13, color: COL.mut, margin: '4px 0' }}>No hay gastos compartidos pendientes.</p>}
-      {lineas.map(f => {
+      {todas.length === 0 && <p style={{ fontSize: 13, color: COL.mut, margin: '10px 0 4px' }}>No hay gastos compartidos pendientes.</p>}
+      {grupos.map(g => (
+        <div key={g.k} style={{ marginTop: 12, opacity: fuera.includes(g.k) ? 0.5 : 1 }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', background: '#f1f5f9', borderRadius: 8, fontSize: 13, fontWeight: 600 }}>
+            <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input type="checkbox" checked={!fuera.includes(g.k)} onChange={() => setFuera(a => a.includes(g.k) ? a.filter(x => x !== g.k) : [...a, g.k])} />
+              {tituloGrupo(g.k)}
+            </span>
+            <span style={{ color: g.sub >= 0 ? COL.ok : COL.mal, whiteSpace: 'nowrap' }}>{g.sub >= 0 ? 'Me debe ' : 'Le debo '}{formatMoney(Math.abs(Math.round(g.sub)))}</span>
+          </label>
+      {g.items.map(f => {
         const m = Number(f.monto)
         return (
           <div key={f.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '9px 0', borderBottom: '0.5px solid #e2e8f0' }}>
@@ -246,13 +266,19 @@ function CierreMes({ lineas, aporteDef, deuda, onAgregar, onEditar, onBorrar, on
           </div>
         )
       })}
-      <button className="btn" style={{ width: '100%', justifyContent: 'center', margin: '10px 0 12px', padding: '10px 0' }} onClick={onAgregar}>
-        <i className="ti ti-plus"></i>Agregar gasto compartido
-      </button>
+        </div>
+      ))}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '12px 0' }}>
+        <button className="btn sm" onClick={() => onAgregar('Gastos de Roberto', 'yo')}><i className="ti ti-plus"></i>Roberto</button>
+        <button className="btn sm" onClick={() => onAgregar('Salida', 'car')}><i className="ti ti-plus"></i>Pag&oacute; Carolina</button>
+        <button className="btn sm" onClick={() => onAgregar('Invitados', 'car')}><i className="ti ti-plus"></i>Invitados</button>
+      </div>
 
       <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 14px' }}>
         {fila('Mi aporte mensual', formatMoney(num(aporte)))}
-        {comp !== 0 && fila(comp > 0 ? 'Menos: mitad de gastos compartidos' : 'M\u00e1s: lo que le debo por gastos', (comp > 0 ? '\u2212' : '+') + formatMoney(Math.abs(comp)), comp > 0 ? COL.ok : COL.mal)}
+        {grupos.filter(g => !fuera.includes(g.k) && Math.round(g.sub) !== 0).map(g => (
+          <React.Fragment key={g.k}>{fila((g.sub > 0 ? 'Menos: ' : 'M\u00e1s: ') + tituloGrupo(g.k), (g.sub > 0 ? '\u2212' : '+') + formatMoney(Math.abs(Math.round(g.sub))), g.sub > 0 ? COL.ok : COL.mal)}</React.Fragment>
+        ))}
         <div style={{ borderTop: '0.5px solid #e2e8f0', marginTop: 4 }}></div>
         {fila('Saldo que me queda por pagar', formatMoney(Math.max(0, neto)), COL.mal, true)}
         {neto < 0 && <div style={{ fontSize: 12, color: COL.ok }}>Los gastos superan el aporte: Carolina te debe {formatMoney(-neto)}.</div>}
@@ -533,7 +559,7 @@ export default function Finanzas() {
             <button className="btn" style={{ flex: '0 0 auto' }} onClick={() => setModal({ tipo: 'cuenta', fila: null, persona: '' })}><i className="ti ti-user-plus"></i>Otra persona</button>
           </div>
           {nombres.length > 1 && <p style={{ fontSize: 12, color: COL.mut, margin: '0 0 12px' }}>En total me deben {formatMoney(totalMeDeben)}{totalDebo > 0 ? ' y yo debo ' + formatMoney(totalDebo) : ''}.</p>}
-          {esCar(persona) && <CierreMes lineas={lineasCierre} aporteDef={aporteDef} deuda={Math.max(0, deuda)} onAgregar={() => setModal({ tipo: 'cuenta', fila: null, persona })} onEditar={x => setModal({ tipo: 'cuenta', fila: x })} onBorrar={borrar} onCerrar={cerrarMes} />}
+          {esCar(persona) && <CierreMes lineas={lineasCierre} aporteDef={aporteDef} deuda={Math.max(0, deuda)} onAgregar={(cat, pago) => setModal({ tipo: 'cuenta', fila: null, persona, cat, pago })} onEditar={x => setModal({ tipo: 'cuenta', fila: x })} onBorrar={borrar} onCerrar={cerrarMes} />}
           {!esCar(persona) && <div className="kpi-grid">
             {hayDeuda && <div className="kpi"><div className="kpi-label">Deuda de {persona}</div><div className="kpi-value" style={{ fontSize: 22, color: deuda > 0 ? COL.ok : 'inherit' }}>{formatMoney(Math.max(0, deuda))}</div><div className="kpi-sub">Capital pendiente</div></div>}
             {hayDeuda && <div className="kpi"><div className="kpi-label">Otros pendientes</div><div className="kpi-value" style={{ fontSize: 22, color: otros === 0 ? 'inherit' : otros > 0 ? COL.ok : COL.mal }}>{formatMoney(Math.abs(otros))}</div><div className="kpi-sub">{textoSaldo(otros)}</div></div>}
@@ -561,7 +587,7 @@ export default function Finanzas() {
         </>
       )}
 
-      {modal && <FormMov tipo={modal.tipo} fila={modal.fila} fechaDef={fechaDef} personaDef={modal.persona || ''} personas={nombres} onClose={() => setModal(null)} onSave={guardar} />}
+      {modal && <FormMov tipo={modal.tipo} fila={modal.fila} fechaDef={fechaDef} personaDef={modal.persona || ''} catDef={modal.cat || ''} pagoDef={modal.pago || ''} personas={nombres} onClose={() => setModal(null)} onSave={guardar} />}
     </div>
   )
 }
