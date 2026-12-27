@@ -183,22 +183,14 @@ function FilaMov({ f, onEstado, onEditar, onBorrar, signed }) {
   )
 }
 
-// ---------------------------------------------------------------- calculadora: pagar o descontar de la deuda
-function CalcPagar({ filas, onRegistrar }) {
-  const pend = filas.filter(f => f.tipo === 'cuenta' && (f.persona || 'Carolina') === 'Carolina' && f.estado !== 'liquidado')
-  const deuda = Math.max(0, suma(pend.filter(f => f.categoria === 'Deuda'), f => Number(f.monto)))
-  const lineas = pend.filter(f => f.categoria !== 'Deuda').slice().sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
-  const esperados = filas.filter(f => f.tipo === 'ingreso' && f.estado === 'esperado' && f.categoria === 'Reembolso')
-  const [fuera, setFuera] = useState([])
-  const [aporte, setAporte] = useState('230.000')
-  const [incluir, setIncluir] = useState(true)
-  const [desc, setDesc] = useState('')
-
-  const incl = lineas.filter(f => !fuera.includes(f.id))
-  const otros = suma(incl, f => Number(f.monto)) // + = ella me debe
-  const neto = Math.round(-otros) + (incluir ? num(aporte) : 0) // + = yo le debo a ella
+// ---------------------------------------------------------------- cierre de mes con Carolina
+function CierreMes({ lineas, aporteDef, deuda, onAgregar, onEditar, onBorrar, onCerrar }) {
+  const [aporte, setAporte] = useState(fmtNum(aporteDef))
+  const [desc, setDesc] = useState(null) // null = todo el saldo por pagar
+  const comp = Math.round(suma(lineas, f => Number(f.monto))) // + = ella me debe su mitad
+  const neto = num(aporte) - comp // lo que me queda por pagar este mes
   const maxDesc = Math.max(0, Math.min(neto, deuda))
-  const d = Math.min(num(desc), maxDesc)
+  const d = desc === null ? maxDesc : Math.min(num(desc), maxDesc)
   const transferir = Math.max(0, neto - d)
   const nuevaDeuda = deuda - d
   let meses = null, fin = null
@@ -207,73 +199,80 @@ function CalcPagar({ filas, onRegistrar }) {
     const f = new Date(); f.setMonth(f.getMonth() + meses)
     fin = MESES[f.getMonth()] + ' ' + f.getFullYear()
   }
-  const alternar = id => setFuera(a => a.includes(id) ? a.filter(x => x !== id) : [...a, id])
   const fila = (txt, val, color, grande) => (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '6px 0', fontSize: grande ? 15 : 13, fontWeight: grande ? 700 : 400 }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '6px 0', fontSize: grande ? 16 : 14, fontWeight: grande ? 700 : 400 }}>
       <span>{txt}</span><span style={{ color: color || 'inherit', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{val}</span>
     </div>
   )
+  const cerrar = () => {
+    const msg = 'Cerrar el mes:\n- Rebaja de la deuda: ' + formatMoney(d) + '\n- Te queda por transferirle: ' + formatMoney(transferir) + '\n- Deuda nueva: ' + formatMoney(nuevaDeuda) + '\n\n\u00bfConfirmas?'
+    if (window.confirm(msg)) onCerrar({ d, neto, comp, aporte: num(aporte), lineas })
+  }
 
   return (
     <div className="card">
-      <div className="card-title"><i className="ti ti-calculator"></i>Pagar a Carolina o bajar su deuda</div>
-      {fila('Deuda de Carolina hoy', formatMoney(deuda))}
-      <div style={{ fontSize: 12, fontWeight: 600, color: COL.mut, margin: '8px 0 2px' }}>Gastos compartidos pendientes (desmarca los que no quieras incluir)</div>
+      <div className="card-title"><i className="ti ti-calendar-check"></i>Cierre del mes con Carolina</div>
+
+      <div className="form-group" style={{ marginBottom: 8 }}>
+        <label>Mi aporte mensual para la casa ($)</label>
+        <input type="text" inputMode="numeric" value={aporte} onChange={e => setAporte(fmtNum(num(e.target.value)))} />
+      </div>
+
+      <div style={{ fontSize: 12, fontWeight: 600, color: COL.mut, margin: '10px 0 2px' }}>Gastos compartidos que se descuentan de mi aporte</div>
       {lineas.length === 0 && <p style={{ fontSize: 13, color: COL.mut, margin: '4px 0' }}>No hay gastos compartidos pendientes.</p>}
       {lineas.map(f => {
         const m = Number(f.monto)
         return (
-          <label key={f.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0', borderBottom: '0.5px solid #e2e8f0', fontSize: 13 }}>
-            <input type="checkbox" checked={!fuera.includes(f.id)} onChange={() => alternar(f.id)} />
-            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-              {f.descripcion || f.categoria || 'Sin detalle'}
-              <span style={{ display: 'block', fontSize: 11, color: COL.mut }}>{fmtFechaDMA(f.fecha)}{f.total != null ? ' \u00b7 total ' + formatMoney(f.total) + ', pag\u00f3 ' + (m >= 0 ? 'yo' : 'Carolina') : ''}</span>
-            </span>
-            <b style={{ color: m >= 0 ? COL.ok : COL.mal, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{m < 0 ? '\u2212' : '+'}{formatMoney(Math.abs(m))}</b>
-          </label>
+          <div key={f.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '9px 0', borderBottom: '0.5px solid #e2e8f0' }}>
+            <div style={{ flex: 1, minWidth: 0 }} onClick={() => onEditar(f)}>
+              <div style={{ fontSize: 14, fontWeight: 500, overflowWrap: 'anywhere' }}>{f.descripcion || f.categoria || 'Sin detalle'}</div>
+              <div style={{ fontSize: 12, color: COL.mut }}>{fmtFechaDMA(f.fecha)}{f.total != null ? ' \u00b7 total ' + formatMoney(f.total) + ', pag\u00f3 ' + (m >= 0 ? 'yo' : 'Carolina') : ''}</div>
+            </div>
+            <b style={{ color: m >= 0 ? COL.ok : COL.mal, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{m >= 0 ? '\u2212' : '+'}{formatMoney(Math.abs(m))}</b>
+            <button className="btn sm" onClick={() => onEditar(f)} aria-label="Editar"><i className="ti ti-pencil"></i></button>
+            <button className="btn sm" onClick={() => onBorrar(f)} aria-label="Eliminar"><i className="ti ti-trash"></i></button>
+          </div>
         )
       })}
-      <div className="form-grid" style={{ marginTop: 12 }}>
-        <div className="form-group">
-          <label>Aporte mensual para la casa ($)</label>
-          <input type="text" inputMode="numeric" value={aporte} onChange={e => setAporte(fmtNum(num(e.target.value)))} />
-        </div>
-        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, alignSelf: 'end', paddingBottom: 8 }}>
-          <input type="checkbox" checked={incluir} onChange={e => setIncluir(e.target.checked)} />
-          Incluir el aporte
-        </label>
-        <div className="form-group" style={{ gridColumn: '1 / -1' }}>
-          <label>Monto que descuento de su deuda ($, hasta {formatMoney(maxDesc)})</label>
-          <input type="text" inputMode="numeric" value={desc} onChange={e => setDesc(fmtNum(Math.min(num(e.target.value), maxDesc)))} placeholder="0" />
-          <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-            <button className="btn sm" onClick={() => setDesc('')}>Nada</button>
-            <button className="btn sm" onClick={() => setDesc(fmtNum(Math.round(maxDesc / 2)))}>La mitad</button>
-            <button className="btn sm" onClick={() => setDesc(fmtNum(maxDesc))}>Todo el saldo por pagar</button>
-          </div>
-        </div>
-      </div>
+      <button className="btn" style={{ width: '100%', justifyContent: 'center', margin: '10px 0 12px', padding: '10px 0' }} onClick={onAgregar}>
+        <i className="ti ti-plus"></i>Agregar gasto compartido
+      </button>
+
       <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 14px' }}>
-        {incluir && fila('Aporte mensual que le debo', formatMoney(num(aporte)))}
-        {otros !== 0 && fila(otros > 0 ? 'Menos: lo que ella me debe por gastos compartidos' : 'M\u00e1s: lo que le debo por gastos compartidos', (otros > 0 ? '\u2212' : '+') + formatMoney(Math.abs(otros)), otros > 0 ? COL.ok : COL.mal)}
+        {fila('Mi aporte mensual', formatMoney(num(aporte)))}
+        {comp !== 0 && fila(comp > 0 ? 'Menos: mitad de gastos compartidos' : 'M\u00e1s: lo que le debo por gastos', (comp > 0 ? '\u2212' : '+') + formatMoney(Math.abs(comp)), comp > 0 ? COL.ok : COL.mal)}
         <div style={{ borderTop: '0.5px solid #e2e8f0', marginTop: 4 }}></div>
         {fila('Saldo que me queda por pagar', formatMoney(Math.max(0, neto)), COL.mal, true)}
-        {fila('Se rebaja de la deuda de Carolina', '\u2212' + formatMoney(d), COL.ok)}
-        {fila('Debo transferirle', formatMoney(transferir), COL.mal, true)}
-        {fila('Nueva deuda de Carolina', formatMoney(nuevaDeuda), COL.ok, true)}
-        {neto < 0 && <div style={{ fontSize: 12, color: COL.ok, marginTop: 4 }}>Con estos montos Carolina te debe {formatMoney(-neto)} en gastos, adem&aacute;s de su deuda.</div>}
-        {meses !== null && <div style={{ fontSize: 12, color: COL.mut, marginTop: 6 }}>Si descuentas {formatMoney(d)} todos los meses, la deuda llega a $0 en {meses} {meses === 1 ? 'mes' : 'meses'} ({fin}).</div>}
+        {neto < 0 && <div style={{ fontSize: 12, color: COL.ok }}>Los gastos superan el aporte: Carolina te debe {formatMoney(-neto)}.</div>}
       </div>
-      {esperados.length > 0 && (
-        <p style={{ fontSize: 12, color: COL.mut, margin: '10px 0 0' }}>
-          {esperados.map(e => formatMoney(e.monto) + ' (' + fmtFechaDMA(e.fecha) + ')').join(' y ')} de reembolso dental es plata tuya: no cuenta en este c&aacute;lculo ni baja la deuda.
-        </p>
-      )}
-      <div style={{ marginTop: 12 }}>
-        <button className="btn primary" disabled={d <= 0} onClick={() => onRegistrar(d, d >= neto ? incl : [])}>
-          <i className="ti ti-device-floppy"></i>Registrar rebaja de la deuda
-        </button>
-        <p style={{ fontSize: 11, color: COL.mut, margin: '6px 0 0' }}>Agrega el abono a la deuda. Si la rebaja cubre todo el saldo por pagar, los gastos incluidos quedan liquidados. Marca como pagado el aporte mensual en la pesta&ntilde;a Mes.</p>
+
+      <div className="form-group" style={{ marginTop: 12 }}>
+        <label>Lo que rebajo de su deuda ($, m&aacute;ximo {formatMoney(maxDesc)})</label>
+        <input type="text" inputMode="numeric" value={desc === null ? fmtNum(maxDesc) : desc} onChange={e => setDesc(fmtNum(Math.min(num(e.target.value), maxDesc)))} placeholder="0" />
+        <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+          <button className="btn sm" onClick={() => setDesc(null)}>Todo el saldo</button>
+          <button className="btn sm" onClick={() => setDesc(fmtNum(Math.round(maxDesc / 2)))}>La mitad</button>
+          <button className="btn sm" onClick={() => setDesc('')}>Nada</button>
+        </div>
       </div>
+
+      <div style={{ display: 'flex', gap: 10, margin: '4px 0 10px' }}>
+        <div style={{ flex: 1, border: '0.5px solid #e2e8f0', borderRadius: 10, padding: '8px 12px' }}>
+          <div style={{ fontSize: 11, color: COL.mut }}>Deuda hoy</div>
+          <div style={{ fontSize: 18, fontWeight: 700 }}>{formatMoney(deuda)}</div>
+        </div>
+        <div style={{ flex: 1, border: '0.5px solid #a7f3d0', background: '#f0fdf4', borderRadius: 10, padding: '8px 12px' }}>
+          <div style={{ fontSize: 11, color: COL.mut }}>Deuda al cerrar</div>
+          <div style={{ fontSize: 18, fontWeight: 700, color: COL.ok }}>{formatMoney(nuevaDeuda)}</div>
+        </div>
+      </div>
+      {transferir > 0 && <div style={{ fontSize: 13, color: COL.mal, marginBottom: 6 }}>Debo transferirle {formatMoney(transferir)}.</div>}
+      {meses !== null && <div style={{ fontSize: 12, color: COL.mut, marginBottom: 8 }}>Con {formatMoney(d)} cada mes, la deuda llega a $0 en {meses} {meses === 1 ? 'mes' : 'meses'} ({fin}).</div>}
+
+      <button className="btn primary" style={{ width: '100%', justifyContent: 'center', padding: '12px 0', fontSize: 15 }} disabled={lineas.length === 0 && d <= 0} onClick={cerrar}>
+        <i className="ti ti-check"></i>Cerrar mes
+      </button>
+      <p style={{ fontSize: 11, color: COL.mut, margin: '6px 0 0' }}>Registra la rebaja en la deuda y deja los gastos compartidos como liquidados. El reembolso dental es plata tuya: no entra en este c&aacute;lculo.</p>
     </div>
   )
 }
@@ -416,24 +415,30 @@ export default function Finanzas() {
   const nombres = Array.from(new Set(cuentas.map(f => f.persona)))
   nombres.sort((a, b) => a === 'Carolina' ? -1 : b === 'Carolina' ? 1 : a.localeCompare(b))
   if (!nombres.includes('Carolina')) nombres.unshift('Carolina')
-  const saldoDe = n => suma(cuentas.filter(f => f.persona === n && f.estado !== 'liquidado'), f => Number(f.monto))
+  const esCar = n => n === 'Carolina'
+  const saldoDe = n => suma(cuentas.filter(f => f.persona === n && f.estado !== 'liquidado' && (!esCar(n) || f.categoria === 'Deuda')), f => Number(f.monto))
   const persona = nombres.includes(personaSel) ? personaSel : nombres[0]
   const delaPersona = cuentas.filter(f => f.persona === persona)
   const carPend = delaPersona.filter(f => f.estado !== 'liquidado')
   const hayDeuda = delaPersona.some(f => f.categoria === 'Deuda')
   const deuda = suma(carPend.filter(f => f.categoria === 'Deuda'), f => Number(f.monto))
   const otros = suma(carPend.filter(f => f.categoria !== 'Deuda'), f => Number(f.monto))
-  const carVisibles = verLiquidados ? delaPersona : carPend
+  const carVisibles = verLiquidados ? delaPersona : carPend.filter(f => !esCar(persona) || f.categoria === 'Deuda')
+  const lineasCierre = carPend.filter(f => f.categoria !== 'Deuda').sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
+  const casa = filas.filter(f => f.tipo === 'gasto' && f.categoria === 'Casa' && f.recurrente).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))[0]
+  const aporteDef = casa ? Number(casa.monto) : 230000
   const textoSaldo = v => v === 0 ? 'En cero' : v > 0 ? persona + ' me debe' : 'Yo le debo'
   const totalMeDeben = suma(nombres, n => Math.max(0, saldoDe(n)))
   const totalDebo = suma(nombres, n => Math.max(0, -saldoDe(n)))
 
-  async function registrarDescuento(d, liquidar) {
+  async function cerrarMes(x) {
     try {
-      await finGuardar({ persona: 'Carolina', fecha: hoyISO(), tipo: 'cuenta', categoria: 'Deuda', descripcion: 'Descuento acordado de la deuda (compensado con lo que le debo)', monto: -d, estado: 'pendiente' })
-      for (const f of liquidar || []) await finGuardar({ ...f, persona: f.persona || 'Carolina', fecha: String(f.fecha).slice(0, 10), estado: 'liquidado' })
+      const h = new Date(); const etq = MESES[h.getMonth()] + ' ' + h.getFullYear()
+      if (x.d > 0) await finGuardar({ persona: 'Carolina', fecha: hoyISO(), tipo: 'cuenta', categoria: 'Deuda', descripcion: 'Cierre de ' + etq + ': aporte ' + formatMoney(x.aporte) + ' menos gastos compartidos ' + formatMoney(x.comp), monto: -x.d, estado: 'pendiente' })
+      for (const f of x.lineas) await finGuardar({ ...f, persona: 'Carolina', fecha: String(f.fecha).slice(0, 10), estado: 'liquidado' })
+      if (x.neto < 0) await finGuardar({ persona: 'Carolina', fecha: hoyISO(), tipo: 'cuenta', categoria: 'Gastos de Roberto', descripcion: 'Saldo a mi favor del cierre de ' + etq, monto: -x.neto, estado: 'pendiente' })
       await cargar()
-      avisar('success', 'Descuento registrado en la deuda.')
+      avisar('success', 'Mes cerrado: ' + formatMoney(x.d) + ' rebajados de la deuda.')
     } catch (e) { avisar('error', e.message) }
   }
   async function registrarReparto(neto, n) {
@@ -516,29 +521,30 @@ export default function Finanzas() {
             <button className="btn" style={{ flex: '0 0 auto' }} onClick={() => setModal({ tipo: 'cuenta', fila: null, persona: '' })}><i className="ti ti-user-plus"></i>Otra persona</button>
           </div>
           {nombres.length > 1 && <p style={{ fontSize: 12, color: COL.mut, margin: '0 0 12px' }}>En total me deben {formatMoney(totalMeDeben)}{totalDebo > 0 ? ' y yo debo ' + formatMoney(totalDebo) : ''}.</p>}
-          <div className="kpi-grid">
+          {esCar(persona) && <CierreMes lineas={lineasCierre} aporteDef={aporteDef} deuda={Math.max(0, deuda)} onAgregar={() => setModal({ tipo: 'cuenta', fila: null, persona })} onEditar={x => setModal({ tipo: 'cuenta', fila: x })} onBorrar={borrar} onCerrar={cerrarMes} />}
+          {!esCar(persona) && <div className="kpi-grid">
             {hayDeuda && <div className="kpi"><div className="kpi-label">Deuda de {persona}</div><div className="kpi-value" style={{ fontSize: 22, color: deuda > 0 ? COL.ok : 'inherit' }}>{formatMoney(Math.max(0, deuda))}</div><div className="kpi-sub">Capital pendiente</div></div>}
             {hayDeuda && <div className="kpi"><div className="kpi-label">Otros pendientes</div><div className="kpi-value" style={{ fontSize: 22, color: otros === 0 ? 'inherit' : otros > 0 ? COL.ok : COL.mal }}>{formatMoney(Math.abs(otros))}</div><div className="kpi-sub">{textoSaldo(otros)}</div></div>}
             <div className="kpi"><div className="kpi-label">Saldo neto</div><div className="kpi-value" style={{ fontSize: 22, color: deuda + otros === 0 ? 'inherit' : deuda + otros > 0 ? COL.ok : COL.mal }}>{formatMoney(Math.abs(deuda + otros))}</div><div className="kpi-sub">{textoSaldo(deuda + otros)}</div></div>
-          </div>
+          </div>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
-            <button className="btn primary" onClick={() => setModal({ tipo: 'cuenta', fila: null, persona })}><i className="ti ti-plus"></i>Agregar movimiento con {persona}</button>
+            {!esCar(persona) && <button className="btn primary" onClick={() => setModal({ tipo: 'cuenta', fila: null, persona })}><i className="ti ti-plus"></i>Agregar movimiento con {persona}</button>}
+            {esCar(persona) && <button className="btn" onClick={() => setModal({ tipo: 'cuenta', fila: null, persona })}><i className="ti ti-plus"></i>Otro movimiento</button>}
             <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
               <input type="checkbox" checked={verLiquidados} onChange={e => setVerLiquidados(e.target.checked)} />Ver liquidados
             </label>
           </div>
           <div className="card">
-            <div className="card-title"><i className="ti ti-arrows-exchange"></i>Movimientos con {persona}</div>
+            <div className="card-title"><i className="ti ti-arrows-exchange"></i>{esCar(persona) ? 'Historial de la deuda' : 'Movimientos con ' + persona}</div>
             {carVisibles.length === 0 && <p style={{ color: COL.mut, fontSize: 13 }}>No hay movimientos pendientes.</p>}
             {carVisibles.map(f => <FilaMov key={f.id} f={f} signed onEstado={cambiarEstado} onEditar={x => setModal({ tipo: 'cuenta', fila: x })} onBorrar={borrar} />)}
-            <p style={{ fontSize: 11, color: COL.mut, margin: '10px 0 0' }}>Verde: {persona} me debe. Rojo: yo le debo. Toca el estado para marcar un movimiento como liquidado.</p>
+            <p style={{ fontSize: 11, color: COL.mut, margin: '10px 0 0' }}>{esCar(persona) ? 'Los gastos compartidos pendientes est\u00e1n arriba, en el cierre del mes. ' : ''}Verde: {persona} me debe. Rojo: yo le debo. Toca el estado para marcar un movimiento como liquidado.</p>
           </div>
         </>
       )}
 
       {!loading && tab === 'calc' && (
         <>
-          <CalcPagar filas={filas} onRegistrar={registrarDescuento} />
           <CalcReparto onRegistrar={registrarReparto} />
         </>
       )}
