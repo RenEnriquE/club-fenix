@@ -77,8 +77,8 @@ function FormMov({ tipo, fila, fechaDef, personaDef, catDef, pagoDef, personas, 
           {tipo === 'cuenta' && (
             <div className="form-group" style={full}>
               <label>Persona</label>
-              <input type="text" list="fin-personas" value={persona} onChange={e => setPersona(e.target.value)} placeholder="Ej: Luis Castro" />
-              <datalist id="fin-personas">{(personas || []).map(n => <option key={n} value={n} />)}</datalist>
+              <input type="text" value={persona} onChange={e => setPersona(e.target.value)} placeholder="Ej: Luis Castro" />
+              {(personas || []).length > 0 && <Chips opts={personas} value={persona.trim()} onPick={setPersona} />}
             </div>
           )}
           {tipo === 'cuenta' && (
@@ -138,8 +138,8 @@ function FormMov({ tipo, fila, fechaDef, personaDef, catDef, pagoDef, personas, 
           )}
           <div className="form-group">
             <label>Categor&iacute;a</label>
-            <input type="text" list="fin-cats" value={categoria} onChange={e => setCategoria(e.target.value)} placeholder="Elige o escribe" />
-            <datalist id="fin-cats">{cats.map(c => <option key={c} value={c} />)}</datalist>
+            <input type="text" value={categoria} onChange={e => setCategoria(e.target.value)} placeholder="Toca una o escribe otra" />
+            <Chips opts={cats} value={categoria.trim()} onPick={setCategoria} />
           </div>
           <div className="form-group">
             <label>Estado</label>
@@ -379,6 +379,242 @@ function CalcReparto({ onRegistrar }) {
 }
 
 // ---------------------------------------------------------------- pagina
+// ---------------------------------------------------------------- chips para elegir (sirven en el celular)
+function Chips({ opts, value, onPick }) {
+  return (
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+      {opts.map(o => (
+        <button key={o} type="button" onClick={() => onPick(o)} style={{
+          fontSize: 13, padding: '6px 12px', borderRadius: 999, cursor: 'pointer', fontFamily: 'inherit',
+          border: '1px solid ' + (o === value ? '#1a5e3a' : '#cbd5e1'), background: o === value ? '#1a5e3a' : '#fff', color: o === value ? '#fff' : '#334155'
+        }}>{o}</button>
+      ))}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- resumen y detalle
+const pad2 = n => String(n).padStart(2, '0')
+const isoD = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+function rangoPreset(k) {
+  const h = new Date(), a = h.getFullYear(), m = h.getMonth()
+  if (k === 'mes') return [isoD(new Date(a, m, 1)), isoD(new Date(a, m + 1, 0))]
+  if (k === 'ant') return [isoD(new Date(a, m - 1, 1)), isoD(new Date(a, m, 0))]
+  if (k === '3m') return [isoD(new Date(a, m - 2, 1)), isoD(new Date(a, m + 1, 0))]
+  if (k === 'anio') return [a + '-01-01', a + '-12-31']
+  return ['', '']
+}
+const PRESETS = [['mes', 'Este mes'], ['ant', 'Mes anterior'], ['3m', '3 meses'], ['anio', 'Este a\u00f1o'], ['todo', 'Todo']]
+const TIPO_LABEL = { ingreso: 'Ingreso', gasto: 'Gasto', cuenta: 'Cuenta' }
+const nombreMes = ym => MESES[Number(ym.slice(5, 7)) - 1] + ' ' + ym.slice(0, 4)
+
+function Resumen({ filas, onEstado, onEditar, onBorrar }) {
+  const [rango, setRango] = useState(() => rangoPreset('mes'))
+  const [preset, setPreset] = useState('mes')
+  const [tipoF, setTipoF] = useState('todos')
+  const [q, setQ] = useState('')
+  const [msg, setMsg] = useState('')
+  const [desde, hasta] = rango
+  const elegir = k => { setPreset(k); setRango(rangoPreset(k)) }
+
+  const enRango = filas.filter(f => { const d = String(f.fecha).slice(0, 10); return (!desde || d >= desde) && (!hasta || d <= hasta) })
+    .map(f => ({ ...f, persona: f.tipo === 'cuenta' ? (f.persona || 'Carolina') : '' }))
+  const ing = enRango.filter(f => f.tipo === 'ingreso')
+  const gas = enRango.filter(f => f.tipo === 'gasto')
+  const ingRec = suma(ing.filter(f => f.estado !== 'esperado'), f => Number(f.monto))
+  const ingEsp = suma(ing.filter(f => f.estado === 'esperado'), f => Number(f.monto))
+  const gasPag = suma(gas.filter(f => f.estado !== 'pendiente'), f => Number(f.monto))
+  const gasPen = suma(gas.filter(f => f.estado === 'pendiente'), f => Number(f.monto))
+
+  const porCat = lista => {
+    const m = {}
+    lista.forEach(f => { const c = f.categoria || 'Sin categor\u00eda'; m[c] = (m[c] || 0) + Number(f.monto) })
+    return Object.entries(m).sort((a, b) => b[1] - a[1])
+  }
+  const catsGas = porCat(gas)
+  const catsIng = porCat(ing)
+  const totGas = suma(gas, f => Number(f.monto))
+  const totIng = suma(ing, f => Number(f.monto))
+
+  const mesesMap = {}
+  enRango.filter(f => f.tipo !== 'cuenta').forEach(f => {
+    const k = String(f.fecha).slice(0, 7)
+    if (!mesesMap[k]) mesesMap[k] = { i: 0, g: 0 }
+    if (f.tipo === 'ingreso') mesesMap[k].i += Number(f.monto); else mesesMap[k].g += Number(f.monto)
+  })
+  const meses = Object.keys(mesesMap).sort()
+
+  // cuentas con personas (saldo de hoy, no depende del periodo)
+  const todasCuentas = filas.filter(f => f.tipo === 'cuenta').map(f => ({ ...f, persona: f.persona || 'Carolina' }))
+  const personas = Array.from(new Set(todasCuentas.map(f => f.persona))).sort((a, b) => a === 'Carolina' ? -1 : b === 'Carolina' ? 1 : a.localeCompare(b))
+  const resPersona = personas.map(n => {
+    const mias = todasCuentas.filter(f => f.persona === n)
+    const pend = mias.filter(f => f.estado !== 'liquidado')
+    const hayDeuda = mias.some(f => f.categoria === 'Deuda')
+    const deuda = suma(pend.filter(f => f.categoria === 'Deuda'), f => Number(f.monto))
+    const otros = suma(pend.filter(f => f.categoria !== 'Deuda'), f => Number(f.monto))
+    const rebajado = suma(enRango.filter(f => f.tipo === 'cuenta' && f.persona === n && f.categoria === 'Deuda' && Number(f.monto) < 0), f => -Number(f.monto))
+    return { n, hayDeuda, deuda, otros, rebajado }
+  })
+
+  const detalle = enRango
+    .filter(f => tipoF === 'todos' || f.tipo === tipoF)
+    .filter(f => { const t = q.trim().toLowerCase(); return !t || [f.descripcion, f.categoria, f.persona].join(' ').toLowerCase().includes(t) })
+    .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))
+
+  const tituloRango = (desde ? fmtFechaDMA(desde) : 'inicio') + ' al ' + (hasta ? fmtFechaDMA(hasta) : 'hoy')
+  const sg = v => (v >= 0 ? '' : '\u2212') + formatMoney(Math.abs(v))
+
+  function textoResumen() {
+    const L = []
+    L.push('Resumen de finanzas: ' + tituloRango)
+    L.push('Ingresos recibidos: ' + formatMoney(ingRec) + (ingEsp ? ' (+ ' + formatMoney(ingEsp) + ' por recibir)' : ''))
+    L.push('Gastos pagados: ' + formatMoney(gasPag) + (gasPen ? ' (+ ' + formatMoney(gasPen) + ' por pagar)' : ''))
+    L.push('Balance: ' + sg(ingRec - gasPag) + ' (proyectado ' + sg(ingRec + ingEsp - gasPag - gasPen) + ')')
+    if (catsGas.length) { L.push(''); L.push('Gastos por categor\u00eda:'); catsGas.forEach(([c, v]) => L.push('- ' + c + ': ' + formatMoney(v))) }
+    if (resPersona.length) {
+      L.push(''); L.push('Cuentas con personas (hoy):')
+      resPersona.forEach(r => {
+        if (r.hayDeuda) L.push('- ' + r.n + ': deuda ' + formatMoney(Math.max(0, r.deuda)) + (r.otros ? '; gastos por cerrar ' + (r.otros > 0 ? 'me debe ' : 'le debo ') + formatMoney(Math.abs(r.otros)) : '') + (r.rebajado ? '; rebajado en el per\u00edodo ' + formatMoney(r.rebajado) : ''))
+        else { const t = r.deuda + r.otros; L.push('- ' + r.n + ': ' + (t === 0 ? 'en cero' : (t > 0 ? 'me debe ' : 'le debo ') + formatMoney(Math.abs(t)))) }
+      })
+    }
+    return L.join('\n')
+  }
+  async function copiar() {
+    try { await navigator.clipboard.writeText(textoResumen()); setMsg('Resumen copiado.') }
+    catch (e) { setMsg('No se pudo copiar. Selecciona y copia el texto de abajo.') }
+    setTimeout(() => setMsg(''), 4000)
+  }
+  function descargar() {
+    const enc = ['Fecha', 'Tipo', 'Persona', 'Categor\u00eda', 'Detalle', 'Monto', 'Total del gasto', 'Estado', 'Mensual']
+    const datos = [enc, ...enRango.slice().sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map(f => [
+      fmtFechaDMA(f.fecha), TIPO_LABEL[f.tipo] || f.tipo, f.persona, f.categoria || '', f.descripcion || '',
+      f.tipo === 'gasto' ? -Number(f.monto) : Number(f.monto), f.total != null ? Number(f.total) : '', etiquetaEstado(f.tipo, f.estado), f.recurrente ? 'S\u00ed' : ''
+    ])]
+    const hojaCat = [['Tipo', 'Categor\u00eda', 'Monto'], ...catsGas.map(([c, v]) => ['Gasto', c, v]), ...catsIng.map(([c, v]) => ['Ingreso', c, v])]
+    const hojaMes = [['Mes', 'Ingresos', 'Gastos', 'Balance'], ...meses.map(k => [nombreMes(k), mesesMap[k].i, mesesMap[k].g, mesesMap[k].i - mesesMap[k].g])]
+    const hojaPer = [['Persona', 'Deuda', 'Gastos por cerrar (+ me debe)', 'Rebajado en el per\u00edodo'], ...resPersona.map(r => [r.n, r.hayDeuda ? Math.max(0, r.deuda) : '', r.hayDeuda ? r.otros : r.deuda + r.otros, r.rebajado])]
+    import('https://cdn.sheetjs.com/xlsx-0.20.1/package/xlsx.mjs').then(XLSX => {
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet(datos)
+      ws['!cols'] = [{ wch: 12 }, { wch: 9 }, { wch: 16 }, { wch: 18 }, { wch: 46 }, { wch: 12 }, { wch: 14 }, { wch: 11 }, { wch: 9 }]
+      XLSX.utils.book_append_sheet(wb, ws, 'Movimientos')
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(hojaCat), 'Por categoria')
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(hojaMes), 'Por mes')
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(hojaPer), 'Cuentas')
+      XLSX.writeFile(wb, 'Finanzas_' + (desde || 'inicio') + '_' + (hasta || 'hoy') + '.xlsx')
+    }).catch(() => { setMsg('No se pudo generar el Excel.'); setTimeout(() => setMsg(''), 4000) })
+  }
+
+  const barras = (lista, total, color) => lista.map(([c, v]) => (
+    <div key={c} style={{ marginBottom: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 3 }}><span>{c}</span><span><b>{formatMoney(v)}</b> <span style={{ color: COL.mut }}>{total ? Math.round(v * 100 / total) + '%' : ''}</span></span></div>
+      <div style={{ height: 8, background: '#e2e8f0', borderRadius: 99 }}><div style={{ height: 8, width: (total ? Math.max(2, Math.round(v * 100 / total)) : 0) + '%', background: color, borderRadius: 99 }}></div></div>
+    </div>
+  ))
+
+  return (
+    <>
+      <div className="card">
+        <div className="card-title"><i className="ti ti-filter"></i>Per&iacute;odo</div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+          {PRESETS.map(([k, l]) => (
+            <button key={k} onClick={() => elegir(k)} style={{
+              fontSize: 13, padding: '6px 12px', borderRadius: 999, cursor: 'pointer', fontFamily: 'inherit',
+              border: '1px solid ' + (preset === k ? '#1a5e3a' : '#cbd5e1'), background: preset === k ? '#1a5e3a' : '#fff', color: preset === k ? '#fff' : '#334155'
+            }}>{l}</button>
+          ))}
+        </div>
+        <div className="form-grid">
+          <div className="form-group"><label>Desde</label><input type="date" value={desde} onChange={e => { setPreset(''); setRango([e.target.value, hasta]) }} /></div>
+          <div className="form-group"><label>Hasta</label><input type="date" value={hasta} onChange={e => { setPreset(''); setRango([desde, e.target.value]) }} /></div>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn" onClick={copiar}><i className="ti ti-copy"></i>Copiar resumen</button>
+          <button className="btn" onClick={descargar}><i className="ti ti-file-spreadsheet"></i>Descargar Excel</button>
+        </div>
+        {msg && <p style={{ fontSize: 12, color: COL.mut, margin: '8px 0 0' }}>{msg}</p>}
+      </div>
+
+      <div className="kpi-grid">
+        <div className="kpi green"><div className="kpi-label">Ingresos</div><div className="kpi-value" style={{ fontSize: 22 }}>{formatMoney(ingRec)}</div>{ingEsp > 0 && <div className="kpi-sub">+ {formatMoney(ingEsp)} por recibir</div>}</div>
+        <div className="kpi red"><div className="kpi-label">Gastos</div><div className="kpi-value" style={{ fontSize: 22 }}>{formatMoney(gasPag)}</div>{gasPen > 0 && <div className="kpi-sub">+ {formatMoney(gasPen)} por pagar</div>}</div>
+        <div className="kpi"><div className="kpi-label">Balance</div><div className="kpi-value" style={{ fontSize: 22, color: ingRec - gasPag >= 0 ? COL.ok : COL.mal }}>{sg(ingRec - gasPag)}</div><div className="kpi-sub">Proyectado: {sg(ingRec + ingEsp - gasPag - gasPen)}</div></div>
+      </div>
+
+      {catsGas.length > 0 && (
+        <div className="card">
+          <div className="card-title"><i className="ti ti-chart-bar"></i>Gastos por categor&iacute;a</div>
+          {barras(catsGas, totGas, '#1a5e3a')}
+          <p style={{ fontSize: 11, color: COL.mut, margin: 0 }}>Incluye los gastos por pagar.</p>
+        </div>
+      )}
+      {catsIng.length > 0 && (
+        <div className="card">
+          <div className="card-title"><i className="ti ti-chart-bar"></i>Ingresos por categor&iacute;a</div>
+          {barras(catsIng, totIng, '#2563eb')}
+        </div>
+      )}
+
+      {meses.length > 1 && (
+        <div className="card">
+          <div className="card-title"><i className="ti ti-calendar-stats"></i>Mes a mes</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr 1fr', gap: 4, fontSize: 12, color: COL.mut, fontWeight: 600, paddingBottom: 4 }}><span>Mes</span><span style={{ textAlign: 'right' }}>Ingresos</span><span style={{ textAlign: 'right' }}>Gastos</span><span style={{ textAlign: 'right' }}>Balance</span></div>
+          {meses.map(k => {
+            const x = mesesMap[k]; const b = x.i - x.g
+            return (
+              <div key={k} style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr 1fr', gap: 4, fontSize: 13, padding: '6px 0', borderTop: '0.5px solid #e2e8f0', fontVariantNumeric: 'tabular-nums' }}>
+                <span>{nombreMes(k)}</span><span style={{ textAlign: 'right' }}>{formatMoney(x.i)}</span><span style={{ textAlign: 'right' }}>{formatMoney(x.g)}</span><b style={{ textAlign: 'right', color: b >= 0 ? COL.ok : COL.mal }}>{sg(b)}</b>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {resPersona.length > 0 && (
+        <div className="card">
+          <div className="card-title"><i className="ti ti-users"></i>Cuentas con personas (saldo de hoy)</div>
+          {resPersona.map(r => {
+            const t = r.deuda + r.otros
+            return (
+              <div key={r.n} style={{ padding: '8px 0', borderBottom: '0.5px solid #e2e8f0', fontSize: 14 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                  <b>{r.n}</b>
+                  {r.hayDeuda ? <b style={{ color: COL.ok }}>Deuda {formatMoney(Math.max(0, r.deuda))}</b> : <b style={{ color: t === 0 ? COL.mut : t > 0 ? COL.ok : COL.mal }}>{t === 0 ? 'En cero' : (t > 0 ? 'Me debe ' : 'Le debo ') + formatMoney(Math.abs(t))}</b>}
+                </div>
+                {r.hayDeuda && r.otros !== 0 && <div style={{ fontSize: 12, color: COL.mut }}>Gastos por cerrar: {r.otros > 0 ? 'me debe ' : 'le debo '}{formatMoney(Math.abs(r.otros))}</div>}
+                {r.rebajado > 0 && <div style={{ fontSize: 12, color: COL.mut }}>Rebajado de la deuda en el per&iacute;odo: {formatMoney(r.rebajado)}</div>}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <div className="card">
+        <div className="card-title"><i className="ti ti-list-details"></i>Detalle de movimientos</div>
+        <input type="text" value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar por detalle, categor&iacute;a o persona" style={{ width: '100%', marginBottom: 8, boxSizing: 'border-box' }} />
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+          {[['todos', 'Todos'], ['ingreso', 'Ingresos'], ['gasto', 'Gastos'], ['cuenta', 'Cuentas']].map(([k, l]) => (
+            <button key={k} onClick={() => setTipoF(k)} style={{
+              fontSize: 12, padding: '5px 11px', borderRadius: 999, cursor: 'pointer', fontFamily: 'inherit',
+              border: '1px solid ' + (tipoF === k ? '#1a5e3a' : '#cbd5e1'), background: tipoF === k ? '#e8f3ec' : '#fff', color: '#334155'
+            }}>{l}</button>
+          ))}
+        </div>
+        {detalle.length === 0 && <p style={{ color: COL.mut, fontSize: 13 }}>No hay movimientos con estos filtros.</p>}
+        {detalle.map(f => (
+          <div key={f.id}>
+            {f.tipo === 'cuenta' && <div style={{ fontSize: 11, color: COL.mut, paddingTop: 6 }}>Cuenta con {f.persona}</div>}
+            <FilaMov f={f} signed={f.tipo === 'cuenta'} onEstado={onEstado} onEditar={onEditar} onBorrar={onBorrar} />
+          </div>
+        ))}
+        <p style={{ fontSize: 11, color: COL.mut, margin: '8px 0 0' }}>{detalle.length} {detalle.length === 1 ? 'movimiento' : 'movimientos'} del {tituloRango}.</p>
+      </div>
+    </>
+  )
+}
+
 export default function Finanzas() {
   const hoy = new Date()
   const [filas, setFilas] = useState([])
@@ -500,6 +736,7 @@ export default function Finanzas() {
       <div style={{ display: 'flex', gap: 8, overflowX: 'auto', marginBottom: 14, paddingBottom: 2 }}>
         {pestana('mes', 'ti-calendar-month', 'Mes')}
         {pestana('cuenta', 'ti-users', 'Cuentas')}
+        {pestana('resumen', 'ti-report-analytics', 'Resumen')}
         {pestana('calc', 'ti-calculator', 'Calculadora')}
       </div>
       {alert && <div className={'alert ' + alert.type} style={{ marginBottom: 12 }}>{alert.msg}</div>}
@@ -580,6 +817,8 @@ export default function Finanzas() {
           </div>
         </>
       )}
+
+      {!loading && tab === 'resumen' && <Resumen filas={filas} onEstado={cambiarEstado} onEditar={x => setModal({ tipo: x.tipo, fila: x })} onBorrar={borrar} />}
 
       {!loading && tab === 'calc' && (
         <>
