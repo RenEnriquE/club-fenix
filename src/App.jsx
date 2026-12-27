@@ -10,6 +10,7 @@ import Torneos from './pages/Torneos'
 import Egresos from './pages/Egresos'
 import Usuarios from './pages/Usuarios'
 import Listados from './pages/Listados'
+import Finanzas from './pages/Finanzas'
 
 export default function App() {
   const [session, setSession] = useState(() => getSession())
@@ -55,6 +56,9 @@ export default function App() {
     actividades: isAdmin ? <Actividades /> : (
       <div className="content"><div className="card"><p style={{color:'var(--text-2)'}}>Acceso restringido.</p></div></div>
     ),
+    finanzas: isAdmin ? <Finanzas /> : (
+      <div className="content"><div className="card"><p style={{color:'var(--text-2)'}}>Acceso restringido.</p></div></div>
+    ),
     usuarios: isAdmin ? <Usuarios /> : (
       <div className="content"><div className="card"><p style={{color:'var(--text-2)'}}>Acceso restringido.</p></div></div>
     ),
@@ -89,6 +93,7 @@ export default function App() {
           ...((isAdmin || isCoach) ? [{key:'listados', icon:'ti-list-details', label:'Listados'}] : []),
           ...(isAdmin ? [{key:'torneos', icon:'ti-trophy', label:'Torneos'}] : []),
           ...(isAdmin ? [{key:'actividades', icon:'ti-category', label:'Actividades'}] : []),
+          ...(isAdmin ? [{key:'finanzas', icon:'ti-wallet', label:'Finanzas'}] : []),
           ...(isAdmin ? [{key:'usuarios', icon:'ti-user-cog', label:'Usuarios'}] : []),
         ].map(btn => (
           <button key={btn.key}
