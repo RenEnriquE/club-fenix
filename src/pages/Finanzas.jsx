@@ -4,9 +4,9 @@ import { formatMoney, fmtFechaDMA, MESES } from '../lib/helpers'
 
 const CATS_GASTO = ['Casa', 'Alimentaci\u00f3n', 'Transporte', 'Salud', 'Roberto', 'Educaci\u00f3n', 'Ocio', 'Cuentas', 'Otros']
 const CATS_INGRESO = ['Sueldo', 'Reembolso', 'Otros']
-const ESTADOS = { ingreso: ['recibido', 'esperado'], gasto: ['pagado', 'pendiente'], carolina: ['pendiente', 'liquidado'] }
+const ESTADOS = { ingreso: ['recibido', 'esperado'], gasto: ['pagado', 'pendiente'], cuenta: ['pendiente', 'liquidado'] }
 const ESTADO_LABEL = { recibido: 'Recibido', esperado: 'Por recibir', pagado: 'Pagado', pendiente: 'Por pagar', liquidado: 'Liquidado' }
-const etiquetaEstado = (tipo, estado) => (tipo === 'carolina' && estado === 'pendiente') ? 'Pendiente' : (ESTADO_LABEL[estado] || estado || '')
+const etiquetaEstado = (tipo, estado) => (tipo === 'cuenta' && estado === 'pendiente') ? 'Pendiente' : (ESTADO_LABEL[estado] || estado || '')
 const siguienteEstado = (tipo, estado) => { const a = ESTADOS[tipo]; return a[(a.indexOf(estado) + 1) % a.length] }
 
 const hoyISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
@@ -16,35 +16,50 @@ const suma = (lista, fn) => lista.reduce((a, x) => a + fn(x), 0)
 const COL = { ok: '#16a34a', mal: '#dc2626', warn: '#d97706', mut: '#64748b' }
 
 // ---------------------------------------------------------------- formulario
-function FormMov({ tipo, fila, fechaDef, onClose, onSave }) {
+function FormMov({ tipo, fila, fechaDef, personaDef, personas, onClose, onSave }) {
+  const esComp0 = !!(fila && fila.total !== null && fila.total !== undefined)
   const [fecha, setFecha] = useState(fila ? String(fila.fecha).slice(0, 10) : fechaDef)
-  const [categoria, setCategoria] = useState(fila ? (fila.categoria || '') : '')
+  const [categoria, setCategoria] = useState(fila ? (fila.categoria || '') : (tipo === 'cuenta' && personaDef === 'Carolina' ? 'Gastos de Roberto' : ''))
   const [descripcion, setDescripcion] = useState(fila ? (fila.descripcion || '') : '')
-  const [monto, setMonto] = useState(fila ? fmtNum(Math.abs(fila.monto)) : '')
+  const [monto, setMonto] = useState(fila && !esComp0 ? fmtNum(Math.abs(fila.monto)) : '')
   const [estado, setEstado] = useState(fila ? (fila.estado || ESTADOS[tipo][0]) : ESTADOS[tipo][0])
   const [recurrente, setRecurrente] = useState(fila ? !!fila.recurrente : false)
   const [sentido, setSentido] = useState(fila && fila.monto < 0 ? 'le_debo' : 'me_debe')
+  const [comp, setComp] = useState(tipo === 'cuenta' ? (fila ? esComp0 : true) : false) // gasto compartido mitad y mitad
+  const [pago, setPago] = useState(fila && fila.monto < 0 ? 'car' : 'yo')
+  const [total, setTotal] = useState(esComp0 ? fmtNum(fila.total) : '')
+  const [persona, setPersona] = useState(fila ? (fila.persona || 'Carolina') : (personaDef || ''))
+  const nom = persona.trim() || 'la persona'
   const [err, setErr] = useState('')
   const [saving, setSaving] = useState(false)
-  const titulo = (fila ? 'Editar ' : 'Nuevo ') + (tipo === 'ingreso' ? 'ingreso' : tipo === 'gasto' ? 'gasto' : 'movimiento con Carolina')
+  const titulo = (fila ? 'Editar ' : 'Nuevo ') + (tipo === 'ingreso' ? 'ingreso' : tipo === 'gasto' ? 'gasto' : comp ? 'gasto compartido' : 'movimiento con ' + nom)
+  const mitad = Math.round(num(total) / 2)
 
   async function guardar() {
-    const m = num(monto)
+    const esComp = tipo === 'cuenta' && comp
+    const m = esComp ? num(total) : num(monto)
+    if (tipo === 'cuenta' && !persona.trim()) { setErr('Escribe el nombre de la persona.'); return }
     if (!fecha) { setErr('Ingresa la fecha.'); return }
-    if (!m) { setErr('Ingresa el monto.'); return }
+    if (!m) { setErr(esComp ? 'Ingresa el total del gasto.' : 'Ingresa el monto.'); return }
     setSaving(true); setErr('')
     try {
+      let montoFinal = m, totalFinal = null
+      if (tipo === 'cuenta') {
+        if (esComp) { montoFinal = pago === 'yo' ? mitad : -mitad; totalFinal = m }
+        else if (sentido === 'le_debo') montoFinal = -m
+      }
       await onSave({
         id: fila ? fila.id : undefined, fecha, tipo,
         categoria: categoria.trim(), descripcion: descripcion.trim(),
-        monto: tipo === 'carolina' && sentido === 'le_debo' ? -m : m,
-        estado, recurrente: tipo !== 'carolina' && recurrente,
+        monto: montoFinal, total: totalFinal, persona: tipo === 'cuenta' ? persona.trim() : '',
+        estado, recurrente: tipo !== 'cuenta' && recurrente,
       })
       onClose()
     } catch (e) { setErr(e.message); setSaving(false) }
   }
 
-  const cats = tipo === 'ingreso' ? CATS_INGRESO : tipo === 'gasto' ? CATS_GASTO : ['Deuda', 'Gastos de Roberto', 'Casa', 'Otros']
+  const cats = tipo === 'ingreso' ? CATS_INGRESO : tipo === 'gasto' ? CATS_GASTO : ['Pr\u00e9stamo', 'Gastos de Roberto', 'Deuda', 'Casa', 'Otros']
+  const full = { gridColumn: '1 / -1' }
   return (
     <div className="modal-bg open" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ width: 'min(480px,95vw)' }}>
@@ -54,23 +69,61 @@ function FormMov({ tipo, fila, fechaDef, onClose, onSave }) {
         </div>
         {err && <div className="alert error" style={{ marginBottom: 12 }}>{err}</div>}
         <div className="form-grid">
-          {tipo === 'carolina' && (
-            <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+          {tipo === 'cuenta' && (
+            <div className="form-group" style={full}>
+              <label>Persona</label>
+              <input type="text" list="fin-personas" value={persona} onChange={e => setPersona(e.target.value)} placeholder="Ej: Luis Castro" />
+              <datalist id="fin-personas">{(personas || []).map(n => <option key={n} value={n} />)}</datalist>
+            </div>
+          )}
+          {tipo === 'cuenta' && (
+            <div className="form-group" style={full}>
+              <label>Tipo de movimiento</label>
+              <select value={comp ? 'comp' : 'otro'} onChange={e => setComp(e.target.value === 'comp')}>
+                <option value="comp">Gasto compartido (mitad y mitad)</option>
+                <option value="otro">Otro (deuda, abono, pr&eacute;stamo)</option>
+              </select>
+            </div>
+          )}
+          {tipo === 'cuenta' && comp && (
+            <>
+              <div className="form-group">
+                <label>Qui&eacute;n pag&oacute; el gasto</label>
+                <select value={pago} onChange={e => setPago(e.target.value)}>
+                  <option value="yo">Pagu&eacute; yo</option>
+                  <option value="car">Pag&oacute; {nom}</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Total del gasto ($)</label>
+                <input type="text" inputMode="numeric" value={total} onChange={e => setTotal(fmtNum(num(e.target.value)))} placeholder="0" />
+              </div>
+              <div style={{ ...full, fontSize: 13, background: '#f8fafc', borderRadius: 8, padding: '8px 12px' }}>
+                {num(total) > 0
+                  ? (pago === 'yo' ? nom + ' me debe ' : 'Yo le debo a ' + nom + ' ') + formatMoney(mitad) + ' (la mitad)'
+                  : 'Se calcula la mitad que le corresponde a la otra persona.'}
+              </div>
+            </>
+          )}
+          {tipo === 'cuenta' && !comp && (
+            <div className="form-group" style={full}>
               <label>Qui&eacute;n debe</label>
               <select value={sentido} onChange={e => setSentido(e.target.value)}>
-                <option value="me_debe">Carolina me debe</option>
-                <option value="le_debo">Yo le debo a Carolina</option>
+                <option value="me_debe">{nom} me debe</option>
+                <option value="le_debo">Yo le debo a {nom}</option>
               </select>
             </div>
           )}
           <div className="form-group">
-            <label>Fecha</label>
+            <label>Fecha del gasto</label>
             <input type="date" value={fecha} onChange={e => setFecha(e.target.value)} />
           </div>
-          <div className="form-group">
-            <label>Monto ($)</label>
-            <input type="text" inputMode="numeric" value={monto} onChange={e => setMonto(fmtNum(num(e.target.value)))} placeholder="0" />
-          </div>
+          {!(tipo === 'cuenta' && comp) && (
+            <div className="form-group">
+              <label>Monto ($)</label>
+              <input type="text" inputMode="numeric" value={monto} onChange={e => setMonto(fmtNum(num(e.target.value)))} placeholder="0" />
+            </div>
+          )}
           <div className="form-group">
             <label>Categor&iacute;a</label>
             <input type="text" list="fin-cats" value={categoria} onChange={e => setCategoria(e.target.value)} placeholder="Elige o escribe" />
@@ -82,12 +135,12 @@ function FormMov({ tipo, fila, fechaDef, onClose, onSave }) {
               {ESTADOS[tipo].map(s => <option key={s} value={s}>{etiquetaEstado(tipo, s)}</option>)}
             </select>
           </div>
-          <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+          <div className="form-group" style={full}>
             <label>Detalle</label>
-            <input type="text" value={descripcion} onChange={e => setDescripcion(e.target.value)} placeholder="Ej: Vive F&uacute;tbol, supermercado..." />
+            <input type="text" value={descripcion} onChange={e => setDescripcion(e.target.value)} placeholder="Ej: Vive F&uacute;tbol, regalo de Navidad..." />
           </div>
-          {tipo !== 'carolina' && (
-            <label style={{ gridColumn: '1 / -1', display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+          {tipo !== 'cuenta' && (
+            <label style={{ ...full, display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
               <input type="checkbox" checked={recurrente} onChange={e => setRecurrente(e.target.checked)} />
               Se repite todos los meses
             </label>
@@ -111,7 +164,7 @@ function FilaMov({ f, onEstado, onEditar, onBorrar, signed }) {
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 0', borderBottom: '0.5px solid #e2e8f0', opacity: f.estado === 'liquidado' ? 0.55 : 1 }}>
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ fontSize: 14, fontWeight: 500, overflowWrap: 'anywhere' }}>{f.descripcion || f.categoria || 'Sin detalle'}</div>
-        <div style={{ fontSize: 12, color: COL.mut }}>{fmtFechaDMA(f.fecha)}{f.categoria && f.descripcion ? ' \u00b7 ' + f.categoria : ''}{f.recurrente ? ' \u00b7 mensual' : ''}</div>
+        <div style={{ fontSize: 12, color: COL.mut }}>{fmtFechaDMA(f.fecha)}{f.categoria && f.descripcion ? ' \u00b7 ' + f.categoria : ''}{f.recurrente ? ' \u00b7 mensual' : ''}{f.total !== null && f.total !== undefined ? ' \u00b7 total ' + formatMoney(f.total) + ', pag\u00f3 ' + (m >= 0 ? 'yo' : (f.persona || 'la otra persona')) : ''}</div>
       </div>
       <div style={{ textAlign: 'right', flexShrink: 0 }}>
         <div style={{ fontWeight: 600, color, fontVariantNumeric: 'tabular-nums' }}>
@@ -132,14 +185,17 @@ function FilaMov({ f, onEstado, onEditar, onBorrar, signed }) {
 
 // ---------------------------------------------------------------- calculadora: pagar o descontar de la deuda
 function CalcPagar({ filas, onRegistrar }) {
-  const pend = filas.filter(f => f.tipo === 'carolina' && f.estado !== 'liquidado')
+  const pend = filas.filter(f => f.tipo === 'cuenta' && (f.persona || 'Carolina') === 'Carolina' && f.estado !== 'liquidado')
   const deuda = Math.max(0, suma(pend.filter(f => f.categoria === 'Deuda'), f => Number(f.monto)))
-  const otros = suma(pend.filter(f => f.categoria !== 'Deuda'), f => Number(f.monto)) // + = ella me debe
+  const lineas = pend.filter(f => f.categoria !== 'Deuda').slice().sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
   const esperados = filas.filter(f => f.tipo === 'ingreso' && f.estado === 'esperado' && f.categoria === 'Reembolso')
+  const [fuera, setFuera] = useState([])
   const [aporte, setAporte] = useState('230.000')
   const [incluir, setIncluir] = useState(true)
   const [desc, setDesc] = useState('')
 
+  const incl = lineas.filter(f => !fuera.includes(f.id))
+  const otros = suma(incl, f => Number(f.monto)) // + = ella me debe
   const neto = Math.round(-otros) + (incluir ? num(aporte) : 0) // + = yo le debo a ella
   const maxDesc = Math.max(0, Math.min(neto, deuda))
   const d = Math.min(num(desc), maxDesc)
@@ -151,6 +207,7 @@ function CalcPagar({ filas, onRegistrar }) {
     const f = new Date(); f.setMonth(f.getMonth() + meses)
     fin = MESES[f.getMonth()] + ' ' + f.getFullYear()
   }
+  const alternar = id => setFuera(a => a.includes(id) ? a.filter(x => x !== id) : [...a, id])
   const fila = (txt, val, color, grande) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '6px 0', fontSize: grande ? 15 : 13, fontWeight: grande ? 700 : 400 }}>
       <span>{txt}</span><span style={{ color: color || 'inherit', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{val}</span>
@@ -160,19 +217,30 @@ function CalcPagar({ filas, onRegistrar }) {
   return (
     <div className="card">
       <div className="card-title"><i className="ti ti-calculator"></i>Pagar a Carolina o bajar su deuda</div>
-      <div style={{ borderBottom: '0.5px solid #e2e8f0', marginBottom: 8, paddingBottom: 8 }}>
-        {fila('Deuda de Carolina hoy', formatMoney(deuda))}
-        {otros < 0 && fila('Gastos que le debo (de la cuenta)', formatMoney(-otros), COL.mal)}
-        {otros > 0 && fila('Gastos que ella me debe (de la cuenta)', formatMoney(otros), COL.ok)}
-      </div>
-      <div className="form-grid">
+      {fila('Deuda de Carolina hoy', formatMoney(deuda))}
+      <div style={{ fontSize: 12, fontWeight: 600, color: COL.mut, margin: '8px 0 2px' }}>Gastos compartidos pendientes (desmarca los que no quieras incluir)</div>
+      {lineas.length === 0 && <p style={{ fontSize: 13, color: COL.mut, margin: '4px 0' }}>No hay gastos compartidos pendientes.</p>}
+      {lineas.map(f => {
+        const m = Number(f.monto)
+        return (
+          <label key={f.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0', borderBottom: '0.5px solid #e2e8f0', fontSize: 13 }}>
+            <input type="checkbox" checked={!fuera.includes(f.id)} onChange={() => alternar(f.id)} />
+            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+              {f.descripcion || f.categoria || 'Sin detalle'}
+              <span style={{ display: 'block', fontSize: 11, color: COL.mut }}>{fmtFechaDMA(f.fecha)}{f.total != null ? ' \u00b7 total ' + formatMoney(f.total) + ', pag\u00f3 ' + (m >= 0 ? 'yo' : 'Carolina') : ''}</span>
+            </span>
+            <b style={{ color: m >= 0 ? COL.ok : COL.mal, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{m < 0 ? '\u2212' : '+'}{formatMoney(Math.abs(m))}</b>
+          </label>
+        )
+      })}
+      <div className="form-grid" style={{ marginTop: 12 }}>
         <div className="form-group">
           <label>Aporte mensual para la casa ($)</label>
           <input type="text" inputMode="numeric" value={aporte} onChange={e => setAporte(fmtNum(num(e.target.value)))} />
         </div>
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, alignSelf: 'end', paddingBottom: 8 }}>
           <input type="checkbox" checked={incluir} onChange={e => setIncluir(e.target.checked)} />
-          Incluirlo en lo que le debo
+          Incluir el aporte
         </label>
         <div className="form-group" style={{ gridColumn: '1 / -1' }}>
           <label>Monto que descuento de su deuda ($, hasta {formatMoney(maxDesc)})</label>
@@ -180,13 +248,16 @@ function CalcPagar({ filas, onRegistrar }) {
           <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
             <button className="btn sm" onClick={() => setDesc('')}>Nada</button>
             <button className="btn sm" onClick={() => setDesc(fmtNum(Math.round(maxDesc / 2)))}>La mitad</button>
-            <button className="btn sm" onClick={() => setDesc(fmtNum(maxDesc))}>Todo lo posible</button>
+            <button className="btn sm" onClick={() => setDesc(fmtNum(maxDesc))}>Todo el saldo por pagar</button>
           </div>
         </div>
       </div>
       <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 14px' }}>
-        {fila('Total que le debo', formatMoney(Math.max(0, neto)))}
-        {fila('Descuento de su deuda', '\u2212' + formatMoney(d), COL.ok)}
+        {incluir && fila('Aporte mensual que le debo', formatMoney(num(aporte)))}
+        {otros !== 0 && fila(otros > 0 ? 'Menos: lo que ella me debe por gastos compartidos' : 'M\u00e1s: lo que le debo por gastos compartidos', (otros > 0 ? '\u2212' : '+') + formatMoney(Math.abs(otros)), otros > 0 ? COL.ok : COL.mal)}
+        <div style={{ borderTop: '0.5px solid #e2e8f0', marginTop: 4 }}></div>
+        {fila('Saldo que me queda por pagar', formatMoney(Math.max(0, neto)), COL.mal, true)}
+        {fila('Se rebaja de la deuda de Carolina', '\u2212' + formatMoney(d), COL.ok)}
         {fila('Debo transferirle', formatMoney(transferir), COL.mal, true)}
         {fila('Nueva deuda de Carolina', formatMoney(nuevaDeuda), COL.ok, true)}
         {neto < 0 && <div style={{ fontSize: 12, color: COL.ok, marginTop: 4 }}>Con estos montos Carolina te debe {formatMoney(-neto)} en gastos, adem&aacute;s de su deuda.</div>}
@@ -198,10 +269,10 @@ function CalcPagar({ filas, onRegistrar }) {
         </p>
       )}
       <div style={{ marginTop: 12 }}>
-        <button className="btn primary" disabled={d <= 0} onClick={() => onRegistrar(d)}>
-          <i className="ti ti-device-floppy"></i>Registrar descuento en la deuda
+        <button className="btn primary" disabled={d <= 0} onClick={() => onRegistrar(d, d >= neto ? incl : [])}>
+          <i className="ti ti-device-floppy"></i>Registrar rebaja de la deuda
         </button>
-        <p style={{ fontSize: 11, color: COL.mut, margin: '6px 0 0' }}>Agrega un abono a la cuenta con Carolina. Despu&eacute;s marca como liquidados los movimientos que ya pagaste.</p>
+        <p style={{ fontSize: 11, color: COL.mut, margin: '6px 0 0' }}>Agrega el abono a la deuda. Si la rebaja cubre todo el saldo por pagar, los gastos incluidos quedan liquidados. Marca como pagado el aporte mensual en la pesta&ntilde;a Mes.</p>
       </div>
     </div>
   )
@@ -282,6 +353,7 @@ export default function Finanzas() {
   const [modal, setModal] = useState(null) // { tipo, fila }
   const [verLiquidados, setVerLiquidados] = useState(false)
   const [copiando, setCopiando] = useState(false)
+  const [personaSel, setPersonaSel] = useState('Carolina')
 
   const avisar = (type, msg) => { setAlert({ type, msg }); setTimeout(() => setAlert(null), 6000) }
   const cargar = useCallback(async () => {
@@ -293,7 +365,7 @@ export default function Finanzas() {
 
   async function guardar(fila) { await finGuardar(fila); await cargar() }
   async function cambiarEstado(f) {
-    try { await guardar({ ...f, fecha: String(f.fecha).slice(0, 10), estado: siguienteEstado(f.tipo, f.estado) }) }
+    try { await guardar({ ...f, persona: f.tipo === 'cuenta' ? (f.persona || 'Carolina') : '', fecha: String(f.fecha).slice(0, 10), estado: siguienteEstado(f.tipo, f.estado) }) }
     catch (e) { avisar('error', e.message) }
   }
   async function borrar(f) {
@@ -308,7 +380,7 @@ export default function Finanzas() {
 
   // ---- mes seleccionado
   const pref = anio + '-' + String(mes + 1).padStart(2, '0')
-  const delMes = filas.filter(f => f.tipo !== 'carolina' && String(f.fecha).startsWith(pref)).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
+  const delMes = filas.filter(f => f.tipo !== 'cuenta' && String(f.fecha).startsWith(pref)).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
   const ingresos = delMes.filter(f => f.tipo === 'ingreso')
   const gastos = delMes.filter(f => f.tipo === 'gasto')
   const ingRec = suma(ingresos.filter(f => f.estado !== 'esperado'), f => Number(f.monto))
@@ -324,7 +396,7 @@ export default function Finanzas() {
   async function copiarRecurrentes() {
     const pm = mes === 0 ? 11 : mes - 1, pa = mes === 0 ? anio - 1 : anio
     const prefAnt = pa + '-' + String(pm + 1).padStart(2, '0')
-    const base = filas.filter(f => f.tipo !== 'carolina' && f.recurrente && String(f.fecha).startsWith(prefAnt))
+    const base = filas.filter(f => f.tipo !== 'cuenta' && f.recurrente && String(f.fecha).startsWith(prefAnt))
     const nuevas = base.filter(b => !delMes.some(a => a.tipo === b.tipo && (a.categoria || '') === (b.categoria || '') && (a.descripcion || '') === (b.descripcion || '')))
     if (nuevas.length === 0) { avisar('success', base.length ? 'Los movimientos mensuales ya estaban copiados.' : 'El mes anterior no tiene movimientos marcados como mensuales.'); return }
     setCopiando(true)
@@ -339,23 +411,34 @@ export default function Finanzas() {
     setCopiando(false)
   }
 
-  // ---- cuenta con Carolina
-  const carolina = filas.filter(f => f.tipo === 'carolina')
-  const carPend = carolina.filter(f => f.estado !== 'liquidado')
+  // ---- cuentas con personas
+  const cuentas = filas.filter(f => f.tipo === 'cuenta').map(f => ({ ...f, persona: f.persona || 'Carolina' }))
+  const nombres = Array.from(new Set(cuentas.map(f => f.persona)))
+  nombres.sort((a, b) => a === 'Carolina' ? -1 : b === 'Carolina' ? 1 : a.localeCompare(b))
+  if (!nombres.includes('Carolina')) nombres.unshift('Carolina')
+  const saldoDe = n => suma(cuentas.filter(f => f.persona === n && f.estado !== 'liquidado'), f => Number(f.monto))
+  const persona = nombres.includes(personaSel) ? personaSel : nombres[0]
+  const delaPersona = cuentas.filter(f => f.persona === persona)
+  const carPend = delaPersona.filter(f => f.estado !== 'liquidado')
+  const hayDeuda = delaPersona.some(f => f.categoria === 'Deuda')
   const deuda = suma(carPend.filter(f => f.categoria === 'Deuda'), f => Number(f.monto))
   const otros = suma(carPend.filter(f => f.categoria !== 'Deuda'), f => Number(f.monto))
-  const carVisibles = verLiquidados ? carolina : carPend
-  const textoSaldo = v => v === 0 ? 'En cero' : v > 0 ? 'Carolina me debe' : 'Yo le debo'
+  const carVisibles = verLiquidados ? delaPersona : carPend
+  const textoSaldo = v => v === 0 ? 'En cero' : v > 0 ? persona + ' me debe' : 'Yo le debo'
+  const totalMeDeben = suma(nombres, n => Math.max(0, saldoDe(n)))
+  const totalDebo = suma(nombres, n => Math.max(0, -saldoDe(n)))
 
-  async function registrarDescuento(d) {
+  async function registrarDescuento(d, liquidar) {
     try {
-      await guardar({ fecha: hoyISO(), tipo: 'carolina', categoria: 'Deuda', descripcion: 'Descuento acordado de la deuda (compensado con lo que le debo)', monto: -d, estado: 'pendiente' })
+      await finGuardar({ persona: 'Carolina', fecha: hoyISO(), tipo: 'cuenta', categoria: 'Deuda', descripcion: 'Descuento acordado de la deuda (compensado con lo que le debo)', monto: -d, estado: 'pendiente' })
+      for (const f of liquidar || []) await finGuardar({ ...f, persona: f.persona || 'Carolina', fecha: String(f.fecha).slice(0, 10), estado: 'liquidado' })
+      await cargar()
       avisar('success', 'Descuento registrado en la deuda.')
     } catch (e) { avisar('error', e.message) }
   }
   async function registrarReparto(neto, n) {
     try {
-      await guardar({ fecha: hoyISO(), tipo: 'carolina', categoria: 'Gastos de Roberto', descripcion: 'Reparto de gastos (' + n + ' \u00edtem' + (n === 1 ? '' : 's') + ')', monto: neto, estado: 'pendiente' })
+      await guardar({ persona: 'Carolina', fecha: hoyISO(), tipo: 'cuenta', categoria: 'Gastos de Roberto', descripcion: 'Reparto de gastos (' + n + ' \u00edtem' + (n === 1 ? '' : 's') + ')', monto: neto, estado: 'pendiente' })
       avisar('success', 'Agregado a la cuenta con Carolina.')
     } catch (e) { avisar('error', e.message) }
   }
@@ -373,7 +456,7 @@ export default function Finanzas() {
       <div className="card-title" style={{ marginBottom: 12 }}><i className="ti ti-wallet"></i>Finanzas personales</div>
       <div style={{ display: 'flex', gap: 8, overflowX: 'auto', marginBottom: 14, paddingBottom: 2 }}>
         {pestana('mes', 'ti-calendar-month', 'Mes')}
-        {pestana('carolina', 'ti-users', 'Cuenta con Carolina')}
+        {pestana('cuenta', 'ti-users', 'Cuentas')}
         {pestana('calc', 'ti-calculator', 'Calculadora')}
       </div>
       {alert && <div className={'alert ' + alert.type} style={{ marginBottom: 12 }}>{alert.msg}</div>}
@@ -415,24 +498,40 @@ export default function Finanzas() {
         </>
       )}
 
-      {!loading && tab === 'carolina' && (
+      {!loading && tab === 'cuenta' && (
         <>
+          <div style={{ display: 'flex', gap: 8, overflowX: 'auto', marginBottom: 10, paddingBottom: 2 }}>
+            {nombres.map(n => {
+              const sd = saldoDe(n)
+              return (
+                <button key={n} onClick={() => setPersonaSel(n)} style={{
+                  flex: '0 0 auto', textAlign: 'left', padding: '8px 12px', borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit',
+                  border: '1px solid ' + (n === persona ? '#1a5e3a' : '#cbd5e1'), background: n === persona ? '#e8f3ec' : '#fff'
+                }}>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>{n}</div>
+                  <div style={{ fontSize: 12, color: sd === 0 ? COL.mut : sd > 0 ? COL.ok : COL.mal }}>{sd === 0 ? 'En cero' : (sd > 0 ? 'Me debe ' : 'Le debo ') + formatMoney(Math.abs(sd))}</div>
+                </button>
+              )
+            })}
+            <button className="btn" style={{ flex: '0 0 auto' }} onClick={() => setModal({ tipo: 'cuenta', fila: null, persona: '' })}><i className="ti ti-user-plus"></i>Otra persona</button>
+          </div>
+          {nombres.length > 1 && <p style={{ fontSize: 12, color: COL.mut, margin: '0 0 12px' }}>En total me deben {formatMoney(totalMeDeben)}{totalDebo > 0 ? ' y yo debo ' + formatMoney(totalDebo) : ''}.</p>}
           <div className="kpi-grid">
-            <div className="kpi"><div className="kpi-label">Deuda de Carolina</div><div className="kpi-value" style={{ fontSize: 22, color: deuda > 0 ? COL.ok : 'inherit' }}>{formatMoney(Math.max(0, deuda))}</div><div className="kpi-sub">Capital pendiente</div></div>
-            <div className="kpi"><div className="kpi-label">Otros pendientes</div><div className="kpi-value" style={{ fontSize: 22, color: otros === 0 ? 'inherit' : otros > 0 ? COL.ok : COL.mal }}>{formatMoney(Math.abs(otros))}</div><div className="kpi-sub">{textoSaldo(otros)}</div></div>
-            <div className="kpi"><div className="kpi-label">Saldo neto</div><div className="kpi-value" style={{ fontSize: 22 }}>{formatMoney(Math.abs(deuda + otros))}</div><div className="kpi-sub">{textoSaldo(deuda + otros)}</div></div>
+            {hayDeuda && <div className="kpi"><div className="kpi-label">Deuda de {persona}</div><div className="kpi-value" style={{ fontSize: 22, color: deuda > 0 ? COL.ok : 'inherit' }}>{formatMoney(Math.max(0, deuda))}</div><div className="kpi-sub">Capital pendiente</div></div>}
+            {hayDeuda && <div className="kpi"><div className="kpi-label">Otros pendientes</div><div className="kpi-value" style={{ fontSize: 22, color: otros === 0 ? 'inherit' : otros > 0 ? COL.ok : COL.mal }}>{formatMoney(Math.abs(otros))}</div><div className="kpi-sub">{textoSaldo(otros)}</div></div>}
+            <div className="kpi"><div className="kpi-label">Saldo neto</div><div className="kpi-value" style={{ fontSize: 22, color: deuda + otros === 0 ? 'inherit' : deuda + otros > 0 ? COL.ok : COL.mal }}>{formatMoney(Math.abs(deuda + otros))}</div><div className="kpi-sub">{textoSaldo(deuda + otros)}</div></div>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
-            <button className="btn primary" onClick={() => setModal({ tipo: 'carolina', fila: null })}><i className="ti ti-plus"></i>Agregar movimiento</button>
+            <button className="btn primary" onClick={() => setModal({ tipo: 'cuenta', fila: null, persona })}><i className="ti ti-plus"></i>Agregar movimiento con {persona}</button>
             <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
               <input type="checkbox" checked={verLiquidados} onChange={e => setVerLiquidados(e.target.checked)} />Ver liquidados
             </label>
           </div>
           <div className="card">
-            <div className="card-title"><i className="ti ti-arrows-exchange"></i>Movimientos con Carolina</div>
+            <div className="card-title"><i className="ti ti-arrows-exchange"></i>Movimientos con {persona}</div>
             {carVisibles.length === 0 && <p style={{ color: COL.mut, fontSize: 13 }}>No hay movimientos pendientes.</p>}
-            {carVisibles.map(f => <FilaMov key={f.id} f={f} signed onEstado={cambiarEstado} onEditar={x => setModal({ tipo: 'carolina', fila: x })} onBorrar={borrar} />)}
-            <p style={{ fontSize: 11, color: COL.mut, margin: '10px 0 0' }}>Verde: Carolina me debe. Rojo: yo le debo. Toca el estado para marcar un movimiento como liquidado.</p>
+            {carVisibles.map(f => <FilaMov key={f.id} f={f} signed onEstado={cambiarEstado} onEditar={x => setModal({ tipo: 'cuenta', fila: x })} onBorrar={borrar} />)}
+            <p style={{ fontSize: 11, color: COL.mut, margin: '10px 0 0' }}>Verde: {persona} me debe. Rojo: yo le debo. Toca el estado para marcar un movimiento como liquidado.</p>
           </div>
         </>
       )}
@@ -444,7 +543,7 @@ export default function Finanzas() {
         </>
       )}
 
-      {modal && <FormMov tipo={modal.tipo} fila={modal.fila} fechaDef={fechaDef} onClose={() => setModal(null)} onSave={guardar} />}
+      {modal && <FormMov tipo={modal.tipo} fila={modal.fila} fechaDef={fechaDef} personaDef={modal.persona || ''} personas={nombres} onClose={() => setModal(null)} onSave={guardar} />}
     </div>
   )
 }
