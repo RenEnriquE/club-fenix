@@ -134,3 +134,15 @@ where exists (select 1 from borrada);
 -- 3) las cuentas ahora son por persona: lo que era 'carolina' pasa a 'cuenta' con persona Carolina
 update public.fin_movimientos set tipo = 'cuenta', persona = coalesce(persona, 'Carolina') where tipo = 'carolina';
 update public.fin_movimientos set persona = 'Carolina' where tipo = 'cuenta' and persona is null;
+
+-- 4) Salida a Fantasilandia (26-12-2026): pago todo Carolina; yo le debo mi parte + la mitad de la de Roberto
+insert into public.fin_movimientos(fecha, tipo, persona, categoria, descripcion, monto, total, estado, recurrente)
+select v.* from (values
+  (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Entradas: mi entrada 13.000 + mitad de Roberto 5.000',                 -18000::bigint, null::bigint, 'pendiente', false),
+  (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Estacionamiento 8.000: 8.000/4 mi parte + 8.000/8 Roberto',            -3000::bigint, null::bigint, 'pendiente', false),
+  (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Extra de Roberto 1.400: mitad',                                          -700::bigint, null::bigint, 'pendiente', false),
+  (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Almuerzo 32.400: /4 mi parte + /8 Roberto',                            -12150::bigint, null::bigint, 'pendiente', false),
+  (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Helados de Roberto 3.800: mitad',                                       -1900::bigint, null::bigint, 'pendiente', false),
+  (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Botes 10.000: /4 mi entrada + /8 Roberto',                              -3750::bigint, null::bigint, 'pendiente', false)
+) as v(fecha, tipo, persona, categoria, descripcion, monto, total, estado, recurrente)
+where not exists (select 1 from public.fin_movimientos where categoria = 'Fantasilandia');

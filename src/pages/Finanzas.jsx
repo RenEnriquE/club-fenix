@@ -27,16 +27,20 @@ function FormMov({ tipo, fila, fechaDef, personaDef, personas, onClose, onSave }
   const [sentido, setSentido] = useState(fila && fila.monto < 0 ? 'le_debo' : 'me_debe')
   const [comp, setComp] = useState(tipo === 'cuenta' ? (fila ? esComp0 : true) : false) // gasto compartido mitad y mitad
   const [pago, setPago] = useState(fila && fila.monto < 0 ? 'car' : 'yo')
+  const [grupo, setGrupo] = useState(false) // salida en grupo: total entre N personas, con Roberto
+  const [npers, setNpers] = useState('4')
   const [total, setTotal] = useState(esComp0 ? fmtNum(fila.total) : '')
   const [persona, setPersona] = useState(fila ? (fila.persona || 'Carolina') : (personaDef || ''))
   const nom = persona.trim() || 'la persona'
   const [err, setErr] = useState('')
   const [saving, setSaving] = useState(false)
-  const titulo = (fila ? 'Editar ' : 'Nuevo ') + (tipo === 'ingreso' ? 'ingreso' : tipo === 'gasto' ? 'gasto' : comp ? 'gasto compartido' : 'movimiento con ' + nom)
+  const titulo = (fila ? 'Editar ' : 'Nuevo ') + (tipo === 'ingreso' ? 'ingreso' : tipo === 'gasto' ? 'gasto' : comp || grupo ? 'gasto compartido' : 'movimiento con ' + nom)
   const mitad = Math.round(num(total) / 2)
+  const nP = Math.max(1, num(npers))
+  const parteG = Math.round(num(total) * 1.5 / nP) // mi parte + la mitad de la de Roberto
 
   async function guardar() {
-    const esComp = tipo === 'cuenta' && comp
+    const esComp = tipo === 'cuenta' && (comp || grupo)
     const m = esComp ? num(total) : num(monto)
     if (tipo === 'cuenta' && !persona.trim()) { setErr('Escribe el nombre de la persona.'); return }
     if (!fecha) { setErr('Ingresa la fecha.'); return }
@@ -45,12 +49,13 @@ function FormMov({ tipo, fila, fechaDef, personaDef, personas, onClose, onSave }
     try {
       let montoFinal = m, totalFinal = null
       if (tipo === 'cuenta') {
-        if (esComp) { montoFinal = pago === 'yo' ? mitad : -mitad; totalFinal = m }
+        if (esComp && grupo) { montoFinal = pago === 'yo' ? parteG : -parteG; totalFinal = null }
+        else if (esComp) { montoFinal = pago === 'yo' ? mitad : -mitad; totalFinal = m }
         else if (sentido === 'le_debo') montoFinal = -m
       }
       await onSave({
         id: fila ? fila.id : undefined, fecha, tipo,
-        categoria: categoria.trim(), descripcion: descripcion.trim(),
+        categoria: categoria.trim(), descripcion: descripcion.trim() + (tipo === 'cuenta' && grupo ? ' (total ' + formatMoney(m) + ' entre ' + nP + ', mi parte + mitad de Roberto)' : ''),
         monto: montoFinal, total: totalFinal, persona: tipo === 'cuenta' ? persona.trim() : '',
         estado, recurrente: tipo !== 'cuenta' && recurrente,
       })
@@ -79,13 +84,14 @@ function FormMov({ tipo, fila, fechaDef, personaDef, personas, onClose, onSave }
           {tipo === 'cuenta' && (
             <div className="form-group" style={full}>
               <label>Tipo de movimiento</label>
-              <select value={comp ? 'comp' : 'otro'} onChange={e => setComp(e.target.value === 'comp')}>
+              <select value={comp ? 'comp' : grupo ? 'grupo' : 'otro'} onChange={e => { setComp(e.target.value === 'comp'); setGrupo(e.target.value === 'grupo') }}>
                 <option value="comp">Gasto compartido (mitad y mitad)</option>
+                <option value="grupo">Salida en grupo (total entre N, con Roberto)</option>
                 <option value="otro">Otro (deuda, abono, pr&eacute;stamo)</option>
               </select>
             </div>
           )}
-          {tipo === 'cuenta' && comp && (
+          {tipo === 'cuenta' && (comp || grupo) && (
             <>
               <div className="form-group">
                 <label>Qui&eacute;n pag&oacute; el gasto</label>
@@ -98,9 +104,15 @@ function FormMov({ tipo, fila, fechaDef, personaDef, personas, onClose, onSave }
                 <label>Total del gasto ($)</label>
                 <input type="text" inputMode="numeric" value={total} onChange={e => setTotal(fmtNum(num(e.target.value)))} placeholder="0" />
               </div>
+              {grupo && (
+                <div className="form-group">
+                  <label>Personas que se reparten</label>
+                  <input type="text" inputMode="numeric" value={npers} onChange={e => setNpers(String(num(e.target.value) || ''))} />
+                </div>
+              )}
               <div style={{ ...full, fontSize: 13, background: '#f8fafc', borderRadius: 8, padding: '8px 12px' }}>
                 {num(total) > 0
-                  ? (pago === 'yo' ? nom + ' me debe ' : 'Yo le debo a ' + nom + ' ') + formatMoney(mitad) + ' (la mitad)'
+                  ? (pago === 'yo' ? nom + ' me debe ' : 'Yo le debo a ' + nom + ' ') + formatMoney(grupo ? parteG : mitad) + (grupo ? ' (' + formatMoney(Math.round(num(total) / nP)) + ' mi parte + ' + formatMoney(Math.round(num(total) / nP / 2)) + ' la mitad de Roberto)' : ' (la mitad)')
                   : 'Se calcula la mitad que le corresponde a la otra persona.'}
               </div>
             </>
@@ -118,7 +130,7 @@ function FormMov({ tipo, fila, fechaDef, personaDef, personas, onClose, onSave }
             <label>Fecha del gasto</label>
             <input type="date" value={fecha} onChange={e => setFecha(e.target.value)} />
           </div>
-          {!(tipo === 'cuenta' && comp) && (
+          {!(tipo === 'cuenta' && (comp || grupo)) && (
             <div className="form-group">
               <label>Monto ($)</label>
               <input type="text" inputMode="numeric" value={monto} onChange={e => setMonto(fmtNum(num(e.target.value)))} placeholder="0" />
