@@ -140,9 +140,9 @@ insert into public.fin_movimientos(fecha, tipo, persona, categoria, descripcion,
 select v.* from (values
   (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Entradas: mi entrada 13.000 + mitad de Roberto 5.000',                 -18000::bigint, null::bigint, 'pendiente', false),
   (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Estacionamiento 8.000: 8.000/4 mi parte + 8.000/8 Roberto',            -3000::bigint, null::bigint, 'pendiente', false),
-  (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Extra de Roberto 1.400: mitad',                                          -700::bigint, null::bigint, 'pendiente', false),
+  (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Bilz y pap de Roberto 1.400: mitad',                                          -700::bigint, null::bigint, 'pendiente', false),
   (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Almuerzo 32.400: /4 mi parte + /8 Roberto',                            -12150::bigint, null::bigint, 'pendiente', false),
-  (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Helados de Roberto 3.800: mitad',                                       -1900::bigint, null::bigint, 'pendiente', false),
+  (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Helados 3.800: uno para mi (1.900) + mitad del de Roberto (950)',       -2850::bigint, null::bigint, 'pendiente', false),
   (date '2026-12-26', 'cuenta', 'Carolina', 'Fantasilandia', 'Botes 10.000: /4 mi entrada + /8 Roberto',                              -3750::bigint, null::bigint, 'pendiente', false)
 ) as v(fecha, tipo, persona, categoria, descripcion, monto, total, estado, recurrente)
 where not exists (select 1 from public.fin_movimientos where categoria = 'Fantasilandia');

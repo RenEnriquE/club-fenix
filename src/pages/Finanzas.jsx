@@ -197,7 +197,7 @@ function FilaMov({ f, onEstado, onEditar, onBorrar, signed }) {
 
 // ---------------------------------------------------------------- cierre de mes con Carolina
 const tituloGrupo = c => c === 'Gastos de Roberto' ? 'Gastos en conjunto por Roberto' : c === 'Invitados' ? 'Invitados de Carolina' : (c || 'Otros')
-function CierreMes({ lineas: todas, aporteDef, deuda, onAgregar, onEditar, onBorrar, onCerrar }) {
+function CierreMes({ lineas: todas, aporteDef, deuda, onAgregar, onEditar, onBorrar, onCerrar, onEvento }) {
   const [fuera, setFuera] = useState([]) // grupos que no entran en este cierre
   const grupos = []
   todas.forEach(f => {
@@ -272,6 +272,7 @@ function CierreMes({ lineas: todas, aporteDef, deuda, onAgregar, onEditar, onBor
         <button className="btn sm" onClick={() => onAgregar('Gastos de Roberto', 'yo')}><i className="ti ti-plus"></i>Roberto</button>
         <button className="btn sm" onClick={() => onAgregar('Salida', 'car')}><i className="ti ti-plus"></i>Pag&oacute; Carolina</button>
         <button className="btn sm" onClick={() => onAgregar('Invitados', 'car')}><i className="ti ti-plus"></i>Invitados</button>
+        <button className="btn sm" onClick={onEvento}><i className="ti ti-users-group"></i>Evento con reparto</button>
       </div>
 
       <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 14px' }}>
@@ -311,6 +312,179 @@ function CierreMes({ lineas: todas, aporteDef, deuda, onAgregar, onEditar, onBor
         <i className="ti ti-check"></i>Cerrar mes
       </button>
       <p style={{ fontSize: 11, color: COL.mut, margin: '6px 0 0' }}>Registra la rebaja en la deuda y deja los gastos compartidos como liquidados. El reembolso dental es plata tuya: no entra en este c&aacute;lculo.</p>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- calculadora: evento o salida con varias personas
+let _nid = 0
+const nid = () => ++_nid
+const personasBase = () => [
+  { id: nid(), nombre: 'Ren\u00e9', tipo: 'adulto', cubre: 'yo' },
+  { id: nid(), nombre: 'Carolina', tipo: 'adulto', cubre: 'car' },
+  { id: nid(), nombre: 'Roberto', tipo: 'nino', cubre: 'mitad' }
+]
+const gastoNuevo = (extra) => ({ id: nid(), desc: '', pago: 'car', modo: 'todos', monto: '', pA: '', pN: '', who: [], ...extra })
+function plantillaFantasilandia() {
+  const ps = [...personasBase(), { id: nid(), nombre: 'Wn Barsa', tipo: 'adulto', cubre: 'car' }]
+  const yo = ps[0].id, rob = ps[2].id
+  const gs = [
+    gastoNuevo({ desc: 'Entradas', modo: 'tipo', pA: '13.000', pN: '10.000' }),
+    gastoNuevo({ desc: 'Estacionamiento', monto: '8.000' }),
+    gastoNuevo({ desc: 'Almuerzo', monto: '32.400' }),
+    gastoNuevo({ desc: 'Botes', monto: '10.000' }),
+    gastoNuevo({ desc: 'Helados (uno para m\u00ed y uno para Roberto)', modo: 'solo', monto: '3.800', who: [yo, rob] }),
+    gastoNuevo({ desc: 'Bilz y pap (Roberto)', modo: 'solo', monto: '1.400', who: [rob] })
+  ]
+  return { ps, gs }
+}
+function calcGasto(g, ps) {
+  const parts = {}
+  if (g.modo === 'tipo') ps.forEach(p => { parts[p.id] = num(p.tipo === 'adulto' ? g.pA : g.pN) })
+  else {
+    const sel = g.modo === 'solo' ? ps.filter(p => g.who.includes(p.id)) : ps
+    const m = num(g.monto)
+    sel.forEach(p => { parts[p.id] = sel.length ? m / sel.length : 0 })
+  }
+  let yo = 0, car = 0, total = 0
+  ps.forEach(p => {
+    const v = parts[p.id] || 0
+    total += v
+    if (p.cubre === 'yo') yo += v; else if (p.cubre === 'car') car += v; else { yo += v / 2; car += v / 2 }
+  })
+  return { parts, yo, car, total }
+}
+
+function CalcEvento({ onRegistrar }) {
+  const ini = useState(() => plantillaFantasilandia())[0]
+  const [nombre, setNombre] = useState('Fantasilandia')
+  const [fecha, setFecha] = useState('2026-12-26')
+  const [ps, setPs] = useState(ini.ps)
+  const [gs, setGs] = useState(ini.gs)
+
+  const setP = (id, campo, v) => setPs(a => a.map(p => p.id === id ? { ...p, [campo]: v } : p))
+  const setG = (id, campo, v) => setGs(a => a.map(g => g.id === id ? { ...g, [campo]: v } : g))
+  const quitarP = id => { setPs(a => a.filter(p => p.id !== id)); setGs(a => a.map(g => ({ ...g, who: g.who.filter(x => x !== id) }))) }
+  const alternarWho = (g, id) => setG(g.id, 'who', g.who.includes(id) ? g.who.filter(x => x !== id) : [...g.who, id])
+  const nuevo = () => { setNombre(''); setFecha(hoyISO()); setPs(personasBase()); setGs([gastoNuevo({})]) }
+  const fantasi = () => { const t = plantillaFantasilandia(); setNombre('Fantasilandia'); setFecha('2026-12-26'); setPs(t.ps); setGs(t.gs) }
+
+  const calc = gs.map(g => ({ g, ...calcGasto(g, ps) }))
+  const costoPersona = p => suma(calc, c => c.parts[p.id] || 0)
+  const totalEvento = suma(calc, c => c.total)
+  const miParte = suma(calc, c => c.yo)
+  const parteCar = suma(calc, c => c.car)
+  const propio = (q) => suma(ps.filter(p => p.cubre === q), p => costoPersona(p))
+  const mitadRob = suma(ps.filter(p => p.cubre === 'mitad'), p => costoPersona(p)) / 2
+  const lineas = calc.filter(c => c.total > 0).map(c => {
+    const g = c.g
+    const nA = ps.filter(p => p.tipo === 'adulto').length, nN = ps.length - nA
+    const nota = g.modo === 'todos' ? 'entre ' + ps.length
+      : g.modo === 'solo' ? 'solo ' + (ps.filter(p => g.who.includes(p.id)).map(p => p.nombre).join(', ') || '?')
+      : nA + ' adulto' + (nA === 1 ? '' : 's') + ' x ' + formatMoney(num(g.pA)) + (nN ? ' + ' + nN + ' ni\u00f1o' + (nN === 1 ? '' : 's') + ' x ' + formatMoney(num(g.pN)) : '')
+    return {
+      fecha, descripcion: (g.desc.trim() || 'Gasto') + ': total ' + formatMoney(c.total) + ' (' + nota + '), ' + (g.pago === 'car' ? 'pag\u00f3 Carolina' : 'pagu\u00e9 yo'),
+      monto: g.pago === 'car' ? -Math.round(c.yo) : Math.round(c.car)
+    }
+  }).filter(l => l.monto !== 0)
+  const neto = suma(lineas, l => l.monto) // + = Carolina me debe
+
+  const lbl = { fontSize: 12, color: COL.mut, marginBottom: 2 }
+  return (
+    <div className="card">
+      <div className="card-title"><i className="ti ti-users-group"></i>Evento o salida con varias personas</div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+        <button className="btn sm" onClick={nuevo}><i className="ti ti-file-plus"></i>Evento nuevo</button>
+        <button className="btn sm" onClick={fantasi}><i className="ti ti-refresh"></i>Cargar Fantasilandia</button>
+      </div>
+      <div className="form-grid">
+        <div className="form-group"><label>Nombre del evento</label><input type="text" value={nombre} onChange={e => setNombre(e.target.value)} placeholder="Ej: Fantasilandia" /></div>
+        <div className="form-group"><label>Fecha</label><input type="date" value={fecha} onChange={e => setFecha(e.target.value)} /></div>
+      </div>
+
+      <div style={{ fontSize: 13, fontWeight: 600, margin: '8px 0 4px' }}>Qui&eacute;nes fueron</div>
+      {ps.map(p => (
+        <div key={p.id} style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: '6px 0', borderBottom: '0.5px solid #e2e8f0' }}>
+          <input type="text" value={p.nombre} onChange={e => setP(p.id, 'nombre', e.target.value)} style={{ flex: '1 1 110px', minWidth: 0 }} />
+          <select value={p.tipo} onChange={e => setP(p.id, 'tipo', e.target.value)}>
+            <option value="adulto">Adulto</option><option value="nino">Ni&ntilde;o</option>
+          </select>
+          <select value={p.cubre} onChange={e => setP(p.id, 'cubre', e.target.value)}>
+            <option value="yo">Lo pago yo</option><option value="car">Lo paga Carolina</option><option value="mitad">Mitad y mitad</option>
+          </select>
+          <button className="btn sm" onClick={() => quitarP(p.id)} aria-label="Quitar"><i className="ti ti-trash"></i></button>
+        </div>
+      ))}
+      <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setPs(a => [...a, { id: nid(), nombre: '', tipo: 'adulto', cubre: 'car' }])}><i className="ti ti-user-plus"></i>Agregar persona</button>
+
+      <div style={{ fontSize: 13, fontWeight: 600, margin: '16px 0 4px' }}>Gastos</div>
+      {gs.map((g, i) => {
+        const c = calc[i]
+        return (
+          <div key={g.id} style={{ border: '0.5px solid #e2e8f0', borderRadius: 10, padding: 10, marginBottom: 8 }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+              <input type="text" value={g.desc} onChange={e => setG(g.id, 'desc', e.target.value)} placeholder="Ej: Almuerzo" style={{ flex: 1, minWidth: 0 }} />
+              <button className="btn sm" onClick={() => setGs(a => a.filter(x => x.id !== g.id))} aria-label="Quitar gasto"><i className="ti ti-trash"></i></button>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+              <select value={g.modo} onChange={e => setG(g.id, 'modo', e.target.value)}>
+                <option value="todos">Entre todos, partes iguales</option>
+                <option value="tipo">Precio distinto adulto / ni&ntilde;o</option>
+                <option value="solo">Solo para algunos</option>
+              </select>
+              <select value={g.pago} onChange={e => setG(g.id, 'pago', e.target.value)}>
+                <option value="car">Pag&oacute; Carolina</option><option value="yo">Pagu&eacute; yo</option>
+              </select>
+            </div>
+            {g.modo === 'tipo' ? (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ flex: 1 }}><div style={lbl}>Precio adulto ($)</div><input type="text" inputMode="numeric" value={g.pA} onChange={e => setG(g.id, 'pA', fmtNum(num(e.target.value)))} style={{ width: '100%', boxSizing: 'border-box' }} /></div>
+                <div style={{ flex: 1 }}><div style={lbl}>Precio ni&ntilde;o ($)</div><input type="text" inputMode="numeric" value={g.pN} onChange={e => setG(g.id, 'pN', fmtNum(num(e.target.value)))} style={{ width: '100%', boxSizing: 'border-box' }} /></div>
+              </div>
+            ) : (
+              <div>
+                <div style={lbl}>Monto total ($)</div>
+                <input type="text" inputMode="numeric" value={g.monto} onChange={e => setG(g.id, 'monto', fmtNum(num(e.target.value)))} style={{ width: '100%', boxSizing: 'border-box' }} />
+              </div>
+            )}
+            {g.modo === 'solo' && (
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 8 }}>
+                {ps.map(p => (
+                  <label key={p.id} style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13 }}>
+                    <input type="checkbox" checked={g.who.includes(p.id)} onChange={() => alternarWho(g, p.id)} />{p.nombre || '?'}
+                  </label>
+                ))}
+              </div>
+            )}
+            <div style={{ fontSize: 12, color: COL.mut, marginTop: 6 }}>
+              Total {formatMoney(c.total)}{g.modo === 'todos' && ps.length > 0 ? ' \u00b7 ' + formatMoney(Math.round(c.total / ps.length)) + ' por persona' : ''} &middot; mi parte <b style={{ color: COL.mal }}>{formatMoney(Math.round(c.yo))}</b> &middot; Carolina {formatMoney(Math.round(c.car))}
+            </div>
+          </div>
+        )
+      })}
+      <button className="btn sm" onClick={() => setGs(a => [...a, gastoNuevo({})])}><i className="ti ti-plus"></i>Agregar gasto</button>
+
+      <div style={{ fontSize: 13, fontWeight: 600, margin: '16px 0 4px' }}>Costo por persona</div>
+      {ps.map(p => (
+        <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', fontSize: 14, borderBottom: '0.5px solid #f1f5f9' }}>
+          <span>{p.nombre || '?'} <span style={{ fontSize: 11, color: COL.mut }}>{p.tipo === 'adulto' ? 'adulto' : 'ni\u00f1o'} \u00b7 {p.cubre === 'yo' ? 'lo pago yo' : p.cubre === 'car' ? 'lo paga Carolina' : 'mitad y mitad'}</span></span>
+          <b style={{ fontVariantNumeric: 'tabular-nums' }}>{formatMoney(Math.round(costoPersona(p)))}</b>
+        </div>
+      ))}
+      <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 14px', marginTop: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, padding: '3px 0' }}><span>Costo total del evento</span><b>{formatMoney(Math.round(totalEvento))}</b></div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, padding: '3px 0' }}><span>Corresponde a m&iacute;</span><b>{formatMoney(Math.round(miParte))}</b></div>
+        <div style={{ fontSize: 11, color: COL.mut, textAlign: 'right' }}>mis costos {formatMoney(Math.round(propio('yo')))} + mitad de los compartidos {formatMoney(Math.round(mitadRob))}</div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, padding: '3px 0' }}><span>Corresponde a Carolina</span><b>{formatMoney(Math.round(parteCar))}</b></div>
+        <div style={{ fontSize: 11, color: COL.mut, textAlign: 'right' }}>sus costos e invitados {formatMoney(Math.round(propio('car')))} + mitad de los compartidos {formatMoney(Math.round(mitadRob))}</div>
+        <div style={{ borderTop: '0.5px solid #e2e8f0', marginTop: 4, paddingTop: 4, display: 'flex', justifyContent: 'space-between', fontSize: 16, fontWeight: 700 }}>
+          <span>{neto <= 0 ? 'Le debo a Carolina' : 'Carolina me debe'}</span><span style={{ color: neto <= 0 ? COL.mal : COL.ok }}>{formatMoney(Math.abs(neto))}</span>
+        </div>
+      </div>
+      <button className="btn primary" style={{ width: '100%', justifyContent: 'center', padding: '12px 0', marginTop: 12 }} disabled={lineas.length === 0 || !nombre.trim()} onClick={() => onRegistrar(nombre.trim(), lineas)}>
+        <i className="ti ti-device-floppy"></i>Guardar en la cuenta con Carolina
+      </button>
+      <p style={{ fontSize: 11, color: COL.mut, margin: '6px 0 0' }}>Guarda una l&iacute;nea por gasto con tu parte (incluida la mitad de Roberto) y queda agrupada bajo el nombre del evento en el cierre del mes. Si ya hab&iacute;a l&iacute;neas pendientes con ese nombre, te pregunta si las reemplaza.</p>
     </div>
   )
 }
@@ -715,6 +889,17 @@ export default function Finanzas() {
       avisar('success', 'Mes cerrado: ' + formatMoney(x.d) + ' rebajados de la deuda.')
     } catch (e) { avisar('error', e.message) }
   }
+  async function registrarEvento(nombre, lineas) {
+    try {
+      const previas = filas.filter(f => f.tipo === 'cuenta' && (f.persona || 'Carolina') === 'Carolina' && f.categoria === nombre && f.estado !== 'liquidado')
+      if (previas.length && !window.confirm('Ya hay ' + previas.length + ' l\u00ednea(s) pendientes de "' + nombre + '". \u00bfLas reemplazo por estas?')) return
+      for (const f of previas) await finBorrar(f.id)
+      for (const l of lineas) await finGuardar({ persona: 'Carolina', tipo: 'cuenta', categoria: nombre, estado: 'pendiente', ...l })
+      await cargar()
+      setPersonaSel('Carolina'); setTab('cuenta')
+      avisar('success', 'Evento guardado: ' + lineas.length + ' l\u00ednea(s) en la cuenta con Carolina.')
+    } catch (e) { avisar('error', e.message) }
+  }
   async function registrarReparto(neto, n) {
     try {
       await guardar({ persona: 'Carolina', fecha: hoyISO(), tipo: 'cuenta', categoria: 'Gastos de Roberto', descripcion: 'Reparto de gastos (' + n + ' \u00edtem' + (n === 1 ? '' : 's') + ')', monto: neto, estado: 'pendiente' })
@@ -796,7 +981,7 @@ export default function Finanzas() {
             <button className="btn" style={{ flex: '0 0 auto' }} onClick={() => setModal({ tipo: 'cuenta', fila: null, persona: '' })}><i className="ti ti-user-plus"></i>Otra persona</button>
           </div>
           {nombres.length > 1 && <p style={{ fontSize: 12, color: COL.mut, margin: '0 0 12px' }}>En total me deben {formatMoney(totalMeDeben)}{totalDebo > 0 ? ' y yo debo ' + formatMoney(totalDebo) : ''}.</p>}
-          {esCar(persona) && <CierreMes lineas={lineasCierre} aporteDef={aporteDef} deuda={Math.max(0, deuda)} onAgregar={(cat, pago) => setModal({ tipo: 'cuenta', fila: null, persona, cat, pago })} onEditar={x => setModal({ tipo: 'cuenta', fila: x })} onBorrar={borrar} onCerrar={cerrarMes} />}
+          {esCar(persona) && <CierreMes lineas={lineasCierre} aporteDef={aporteDef} deuda={Math.max(0, deuda)} onAgregar={(cat, pago) => setModal({ tipo: 'cuenta', fila: null, persona, cat, pago })} onEditar={x => setModal({ tipo: 'cuenta', fila: x })} onBorrar={borrar} onCerrar={cerrarMes} onEvento={() => setTab('calc')} />}
           {!esCar(persona) && <div className="kpi-grid">
             {hayDeuda && <div className="kpi"><div className="kpi-label">Deuda de {persona}</div><div className="kpi-value" style={{ fontSize: 22, color: deuda > 0 ? COL.ok : 'inherit' }}>{formatMoney(Math.max(0, deuda))}</div><div className="kpi-sub">Capital pendiente</div></div>}
             {hayDeuda && <div className="kpi"><div className="kpi-label">Otros pendientes</div><div className="kpi-value" style={{ fontSize: 22, color: otros === 0 ? 'inherit' : otros > 0 ? COL.ok : COL.mal }}>{formatMoney(Math.abs(otros))}</div><div className="kpi-sub">{textoSaldo(otros)}</div></div>}
@@ -822,6 +1007,7 @@ export default function Finanzas() {
 
       {!loading && tab === 'calc' && (
         <>
+          <CalcEvento onRegistrar={registrarEvento} />
           <CalcReparto onRegistrar={registrarReparto} />
         </>
       )}
