@@ -13,11 +13,13 @@ const hoyISO = () => { const d = new Date(); return d.getFullYear() + '-' + Stri
 const num = s => Number(String(s || '').replace(/[^0-9]/g, '')) || 0
 const fmtNum = n => n ? Math.round(n).toLocaleString('es-CL') : ''
 const suma = (lista, fn) => lista.reduce((a, x) => a + fn(x), 0)
+// lo que gasto Carolina en sus invitados (lineas con categoria Invitados donde ella pago)
+const gastoInvF = f => (f.tipo === 'cuenta' && f.categoria === 'Invitados' && Number(f.monto) <= 0) ? (f.total != null ? Number(f.total) : Math.abs(Number(f.monto))) : 0
 const COL = { ok: '#16a34a', mal: '#dc2626', warn: '#d97706', mut: '#64748b' }
 
 // ---------------------------------------------------------------- formulario
 function FormMov({ tipo, fila, fechaDef, personaDef, catDef, pagoDef, personas, onClose, onSave }) {
-  const esComp0 = !!(fila && fila.total !== null && fila.total !== undefined)
+  const esComp0 = !!(fila && fila.total !== null && fila.total !== undefined && Number(fila.monto) !== 0)
   const [fecha, setFecha] = useState(fila ? String(fila.fecha).slice(0, 10) : fechaDef)
   const [categoria, setCategoria] = useState(fila ? (fila.categoria || '') : (catDef || (tipo === 'cuenta' && personaDef === 'Carolina' ? 'Gastos de Roberto' : '')))
   const [descripcion, setDescripcion] = useState(fila ? (fila.descripcion || '') : '')
@@ -176,7 +178,7 @@ function FilaMov({ f, onEstado, onEditar, onBorrar, signed }) {
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 0', borderBottom: '0.5px solid #e2e8f0', opacity: f.estado === 'liquidado' ? 0.55 : 1 }}>
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ fontSize: 14, fontWeight: 500, overflowWrap: 'anywhere' }}>{f.descripcion || f.categoria || 'Sin detalle'}</div>
-        <div style={{ fontSize: 12, color: COL.mut }}>{fmtFechaDMA(f.fecha)}{f.categoria && f.descripcion ? ' \u00b7 ' + f.categoria : ''}{f.recurrente ? ' \u00b7 mensual' : ''}{f.total !== null && f.total !== undefined ? ' \u00b7 total ' + formatMoney(f.total) + ', pag\u00f3 ' + (m >= 0 ? 'yo' : (f.persona || 'la otra persona')) : ''}</div>
+        <div style={{ fontSize: 12, color: COL.mut }}>{fmtFechaDMA(f.fecha)}{f.categoria && f.descripcion ? ' \u00b7 ' + f.categoria : ''}{f.recurrente ? ' \u00b7 mensual' : ''}{f.total !== null && f.total !== undefined ? (m === 0 ? ' \u00b7 gasto de ' + (f.persona || 'Carolina') + ' ' + formatMoney(f.total) : ' \u00b7 total ' + formatMoney(f.total) + ', pag\u00f3 ' + (m >= 0 ? 'yo' : (f.persona || 'la otra persona'))) : ''}</div>
       </div>
       <div style={{ textAlign: 'right', flexShrink: 0 }}>
         <div style={{ fontWeight: 600, color, fontVariantNumeric: 'tabular-nums' }}>
@@ -326,7 +328,7 @@ const personasBase = () => [
 ]
 const gastoNuevo = (extra) => ({ id: nid(), desc: '', pago: 'car', modo: 'todos', monto: '', pA: '', pN: '', who: [], ...extra })
 function plantillaFantasilandia() {
-  const ps = [...personasBase(), { id: nid(), nombre: 'Wn Barsa', tipo: 'adulto', cubre: 'car' }]
+  const ps = [...personasBase(), { id: nid(), nombre: 'Wn Barsa', tipo: 'adulto', cubre: 'inv' }]
   const yo = ps[0].id, rob = ps[2].id
   const gs = [
     gastoNuevo({ desc: 'Entradas', modo: 'tipo', pA: '13.000', pN: '10.000' }),
@@ -350,7 +352,7 @@ function calcGasto(g, ps) {
   ps.forEach(p => {
     const v = parts[p.id] || 0
     total += v
-    if (p.cubre === 'yo') yo += v; else if (p.cubre === 'car') car += v; else { yo += v / 2; car += v / 2 }
+    if (p.cubre === 'yo') yo += v; else if (p.cubre === 'car' || p.cubre === 'inv') car += v; else { yo += v / 2; car += v / 2 }
   })
   return { parts, yo, car, total }
 }
@@ -374,7 +376,7 @@ function CalcEvento({ onRegistrar }) {
   const totalEvento = suma(calc, c => c.total)
   const miParte = suma(calc, c => c.yo)
   const parteCar = suma(calc, c => c.car)
-  const propio = (q) => suma(ps.filter(p => p.cubre === q), p => costoPersona(p))
+  const propio = (qs) => suma(ps.filter(p => qs.includes(p.cubre)), p => costoPersona(p))
   const mitadRob = suma(ps.filter(p => p.cubre === 'mitad'), p => costoPersona(p)) / 2
   const lineas = calc.filter(c => c.total > 0).map(c => {
     const g = c.g
@@ -410,7 +412,7 @@ function CalcEvento({ onRegistrar }) {
             <option value="adulto">Adulto</option><option value="nino">Ni&ntilde;o</option>
           </select>
           <select value={p.cubre} onChange={e => setP(p.id, 'cubre', e.target.value)}>
-            <option value="yo">Lo pago yo</option><option value="car">Lo paga Carolina</option><option value="mitad">Mitad y mitad</option>
+            <option value="yo">Lo pago yo</option><option value="car">Lo paga Carolina</option><option value="inv">Invitado de Carolina</option><option value="mitad">Mitad y mitad</option>
           </select>
           <button className="btn sm" onClick={() => quitarP(p.id)} aria-label="Quitar"><i className="ti ti-trash"></i></button>
         </div>
@@ -467,21 +469,21 @@ function CalcEvento({ onRegistrar }) {
       <div style={{ fontSize: 13, fontWeight: 600, margin: '16px 0 4px' }}>Costo por persona</div>
       {ps.map(p => (
         <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', fontSize: 14, borderBottom: '0.5px solid #f1f5f9' }}>
-          <span>{p.nombre || '?'} <span style={{ fontSize: 11, color: COL.mut }}>{p.tipo === 'adulto' ? 'adulto' : 'ni\u00f1o'} \u00b7 {p.cubre === 'yo' ? 'lo pago yo' : p.cubre === 'car' ? 'lo paga Carolina' : 'mitad y mitad'}</span></span>
+          <span>{p.nombre || '?'} <span style={{ fontSize: 11, color: COL.mut }}>{p.tipo === 'adulto' ? 'adulto' : 'ni\u00f1o'} \u00b7 {p.cubre === 'yo' ? 'lo pago yo' : p.cubre === 'car' ? 'lo paga Carolina' : p.cubre === 'inv' ? 'invitado de Carolina' : 'mitad y mitad'}</span></span>
           <b style={{ fontVariantNumeric: 'tabular-nums' }}>{formatMoney(Math.round(costoPersona(p)))}</b>
         </div>
       ))}
       <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 14px', marginTop: 10 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, padding: '3px 0' }}><span>Costo total del evento</span><b>{formatMoney(Math.round(totalEvento))}</b></div>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, padding: '3px 0' }}><span>Corresponde a m&iacute;</span><b>{formatMoney(Math.round(miParte))}</b></div>
-        <div style={{ fontSize: 11, color: COL.mut, textAlign: 'right' }}>mis costos {formatMoney(Math.round(propio('yo')))} + mitad de los compartidos {formatMoney(Math.round(mitadRob))}</div>
+        <div style={{ fontSize: 11, color: COL.mut, textAlign: 'right' }}>mis costos {formatMoney(Math.round(propio(['yo'])))} + mitad de los compartidos {formatMoney(Math.round(mitadRob))}</div>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, padding: '3px 0' }}><span>Corresponde a Carolina</span><b>{formatMoney(Math.round(parteCar))}</b></div>
-        <div style={{ fontSize: 11, color: COL.mut, textAlign: 'right' }}>sus costos e invitados {formatMoney(Math.round(propio('car')))} + mitad de los compartidos {formatMoney(Math.round(mitadRob))}</div>
+        <div style={{ fontSize: 11, color: COL.mut, textAlign: 'right' }}>sus costos e invitados {formatMoney(Math.round(propio(['car', 'inv'])))} + mitad de los compartidos {formatMoney(Math.round(mitadRob))}</div>
         <div style={{ borderTop: '0.5px solid #e2e8f0', marginTop: 4, paddingTop: 4, display: 'flex', justifyContent: 'space-between', fontSize: 16, fontWeight: 700 }}>
           <span>{neto <= 0 ? 'Le debo a Carolina' : 'Carolina me debe'}</span><span style={{ color: neto <= 0 ? COL.mal : COL.ok }}>{formatMoney(Math.abs(neto))}</span>
         </div>
       </div>
-      <button className="btn primary" style={{ width: '100%', justifyContent: 'center', padding: '12px 0', marginTop: 12 }} disabled={lineas.length === 0 || !nombre.trim()} onClick={() => onRegistrar(nombre.trim(), lineas)}>
+      <button className="btn primary" style={{ width: '100%', justifyContent: 'center', padding: '12px 0', marginTop: 12 }} disabled={lineas.length === 0 || !nombre.trim()} onClick={() => onRegistrar(nombre.trim(), lineas, ps.filter(p => p.cubre === 'inv').map(p => ({ nombre: p.nombre.trim() || 'Invitado', costo: Math.round(costoPersona(p)) })).filter(x => x.costo > 0))}>
         <i className="ti ti-device-floppy"></i>Guardar en la cuenta con Carolina
       </button>
       <p style={{ fontSize: 11, color: COL.mut, margin: '6px 0 0' }}>Guarda una l&iacute;nea por gasto con tu parte (incluida la mitad de Roberto) y queda agrupada bajo el nombre del evento en el cierre del mes. Si ya hab&iacute;a l&iacute;neas pendientes con ese nombre, te pregunta si las reemplaza.</p>
@@ -631,6 +633,7 @@ function Resumen({ filas, onEstado, onEditar, onBorrar }) {
     return { n, hayDeuda, deuda, otros, rebajado }
   })
 
+  const invPeriodo = suma(enRango.filter(f => f.persona === 'Carolina'), gastoInvF)
   const detalle = enRango
     .filter(f => tipoF === 'todos' || f.tipo === tipoF)
     .filter(f => { const t = q.trim().toLowerCase(); return !t || [f.descripcion, f.categoria, f.persona].join(' ').toLowerCase().includes(t) })
@@ -646,6 +649,7 @@ function Resumen({ filas, onEstado, onEditar, onBorrar }) {
     L.push('Gastos pagados: ' + formatMoney(gasPag) + (gasPen ? ' (+ ' + formatMoney(gasPen) + ' por pagar)' : ''))
     L.push('Balance: ' + sg(ingRec - gasPag) + ' (proyectado ' + sg(ingRec + ingEsp - gasPag - gasPen) + ')')
     if (catsGas.length) { L.push(''); L.push('Gastos por categor\u00eda:'); catsGas.forEach(([c, v]) => L.push('- ' + c + ': ' + formatMoney(v))) }
+    if (invPeriodo > 0) { L.push(''); L.push('Gastado por Carolina en sus invitados: ' + formatMoney(invPeriodo)) }
     if (resPersona.length) {
       L.push(''); L.push('Cuentas con personas (hoy):')
       resPersona.forEach(r => {
@@ -762,6 +766,7 @@ function Resumen({ filas, onEstado, onEditar, onBorrar }) {
               </div>
             )
           })}
+          {invPeriodo > 0 && <div style={{ padding: '8px 0', fontSize: 13 }}>Gastado por Carolina en sus invitados en el per&iacute;odo: <b>{formatMoney(invPeriodo)}</b></div>}
         </div>
       )}
 
@@ -875,6 +880,8 @@ export default function Finanzas() {
   const lineasCierre = carPend.filter(f => f.categoria !== 'Deuda').sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
   const casa = filas.filter(f => f.tipo === 'gasto' && f.categoria === 'Casa' && f.recurrente).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))[0]
   const aporteDef = casa ? Number(casa.monto) : 230000
+  const invCar = cuentas.filter(f => f.persona === 'Carolina' && gastoInvF(f) > 0).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))
+  const totalInv = suma(invCar, gastoInvF)
   const textoSaldo = v => v === 0 ? 'En cero' : v > 0 ? persona + ' me debe' : 'Yo le debo'
   const totalMeDeben = suma(nombres, n => Math.max(0, saldoDe(n)))
   const totalDebo = suma(nombres, n => Math.max(0, -saldoDe(n)))
@@ -889,11 +896,14 @@ export default function Finanzas() {
       avisar('success', 'Mes cerrado: ' + formatMoney(x.d) + ' rebajados de la deuda.')
     } catch (e) { avisar('error', e.message) }
   }
-  async function registrarEvento(nombre, lineas) {
+  async function registrarEvento(nombre, lineas, invitados) {
     try {
       const previas = filas.filter(f => f.tipo === 'cuenta' && (f.persona || 'Carolina') === 'Carolina' && f.categoria === nombre && f.estado !== 'liquidado')
       if (previas.length && !window.confirm('Ya hay ' + previas.length + ' l\u00ednea(s) pendientes de "' + nombre + '". \u00bfLas reemplazo por estas?')) return
       for (const f of previas) await finBorrar(f.id)
+      const invPrev = filas.filter(f => f.tipo === 'cuenta' && (f.persona || 'Carolina') === 'Carolina' && f.categoria === 'Invitados' && Number(f.monto) === 0 && String(f.descripcion || '').endsWith(' en ' + nombre))
+      for (const f of invPrev) await finBorrar(f.id)
+      for (const x of invitados || []) await finGuardar({ persona: 'Carolina', tipo: 'cuenta', categoria: 'Invitados', fecha: lineas[0].fecha, descripcion: x.nombre + ' en ' + nombre, monto: 0, total: x.costo, estado: 'liquidado' })
       for (const l of lineas) await finGuardar({ persona: 'Carolina', tipo: 'cuenta', categoria: nombre, estado: 'pendiente', ...l })
       await cargar()
       setPersonaSel('Carolina'); setTab('cuenta')
@@ -994,6 +1004,20 @@ export default function Finanzas() {
               <input type="checkbox" checked={verLiquidados} onChange={e => setVerLiquidados(e.target.checked)} />Ver liquidados
             </label>
           </div>
+          {esCar(persona) && (
+            <div className="card">
+              <div className="card-title"><i className="ti ti-user-heart"></i>Gastos de Carolina en sus invitados</div>
+              <div style={{ fontSize: 22, fontWeight: 700 }}>{formatMoney(totalInv)}</div>
+              <div style={{ fontSize: 12, color: COL.mut, marginBottom: 6 }}>{invCar.length} {invCar.length === 1 ? 'registro' : 'registros'}, sin importar si ya se liquidaron.</div>
+              {invCar.length === 0 && <p style={{ fontSize: 13, color: COL.mut, margin: 0 }}>Todav&iacute;a no hay. Al guardar un evento, marca a la persona como &quot;Invitado de Carolina&quot;, o usa el bot&oacute;n Invitados del cierre del mes.</p>}
+              {invCar.map(f => (
+                <div key={f.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '7px 0', borderTop: '0.5px solid #e2e8f0', fontSize: 13 }}>
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{f.descripcion || 'Invitado'}<span style={{ display: 'block', fontSize: 11, color: COL.mut }}>{fmtFechaDMA(f.fecha)}</span></span>
+                  <b style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatMoney(gastoInvF(f))}</b>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="card">
             <div className="card-title"><i className="ti ti-arrows-exchange"></i>{esCar(persona) ? 'Historial de la deuda' : 'Movimientos con ' + persona}</div>
             {carVisibles.length === 0 && <p style={{ color: COL.mut, fontSize: 13 }}>No hay movimientos pendientes.</p>}
