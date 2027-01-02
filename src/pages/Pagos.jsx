@@ -136,6 +136,14 @@ export default function Pagos({ isAdmin = true }) {
     setEntries(prev => prev.map(e => ({ ...e, monto: Number(actividadG) === 0 ? CUOTA : 0 })))
   }, [actividadG])
 
+  // Al cambiar entre pago individual y grupal se parte de cero (no queda la persona de la busqueda anterior)
+  function cambiarModo(m) {
+    if (m === modo) return
+    setSocioSel(null); setBusqueda(''); setResultados([]); setPagosInd([]); setMesesSel([]); setAlertInd(null)
+    setEntries([]); setSugeridos([]); setGruposFrecuentes([]); setBusqGrupal(''); setResultadosG([]); setAlertG(null)
+    setModo(m)
+  }
+
   async function seleccionarInd(s) {
     setSocioSel(s); setMesesSel([]); setBusqueda(''); setResultados([])
     setPagosInd(await getPagosBySocio(s.id_caif))
@@ -343,7 +351,12 @@ export default function Pagos({ isAdmin = true }) {
   const pagosAnio = socioSel ? pagosPorSocioAnio(socioSel.id_caif, anio, pagosInd) : []
   const mesesPagados = pagosAnio.filter(p=>Number(p.id_actividad)===0).map(p=>p.mes)
   const anioActualReal = new Date().getFullYear()
-  const historialPagos = socioSel ? pagosInd.filter(p => p.anio >= anioActualReal) : []
+  // Historial: ultimos 12 meses moviles (periodos de cuota desde hace 11 meses en adelante, incluye pagos adelantados,
+  // o pagos hechos en los ultimos 12 meses aunque sean de periodos mas antiguos)
+  const hoyH = new Date()
+  const idxDesde = hoyH.getFullYear() * 12 + hoyH.getMonth() - 11
+  const fechaDesde = new Date(hoyH.getFullYear(), hoyH.getMonth() - 11, 1).toISOString().split('T')[0]
+  const historialPagos = socioSel ? pagosInd.filter(p => (p.anio * 12 + (p.mes - 1)) >= idxDesde || (p.fecha_pago && String(p.fecha_pago).slice(0, 10) >= fechaDesde)) : []
   const totalGrupal = entries.reduce((a,e)=>a+e.monto*e.mesesSel.length,0)
   const totalMesesGrupal = entries.reduce((a,e)=>a+e.mesesSel.length,0)
   const idsEnGrupo = entries.map(e=>e.socio.id_caif)
@@ -356,8 +369,8 @@ export default function Pagos({ isAdmin = true }) {
   return (
     <div className="content">
       <div style={{display:'flex',gap:8,marginBottom:16}}>
-        <button className={`btn ${modo==='individual'?'primary':''}`} onClick={()=>setModo('individual')}><i className="ti ti-user"></i>Pago individual</button>
-        <button className={`btn ${modo==='grupal'?'primary':''}`} onClick={()=>setModo('grupal')}><i className="ti ti-users"></i>Pago grupal</button>
+        <button className={`btn ${modo==='individual'?'primary':''}`} onClick={()=>cambiarModo('individual')}><i className="ti ti-user"></i>Pago individual</button>
+        <button className={`btn ${modo==='grupal'?'primary':''}`} onClick={()=>cambiarModo('grupal')}><i className="ti ti-users"></i>Pago grupal</button>
       </div>
 
       {/* INDIVIDUAL */}
@@ -465,7 +478,7 @@ export default function Pagos({ isAdmin = true }) {
           </div>
 
           <div className="card">
-            <div className="card-title"><i className="ti ti-history"></i>Historial &mdash; {anioActualReal} en adelante</div>
+            <div className="card-title"><i className="ti ti-history"></i>Historial &mdash; &uacute;ltimos 12 meses</div>
             {historialPagos.length===0?<div className="empty"><i className="ti ti-calendar-x"></i>Sin pagos registrados</div>:(
               <div className="tbl-wrap"><table className="tbl" style={{tableLayout:'auto'}}>
                 <thead><tr><th style={{minWidth:150}}>Pago</th><th style={{width:80,textAlign:'right'}}>Monto</th><th style={{width:70}}></th></tr></thead>
