@@ -49,6 +49,7 @@ export default function Socios({ isAdmin = false, isCoach = false }) {
   const [showDuplicados, setShowDuplicados] = useState(false)
   const [duplicados, setDuplicados] = useState([]) // 'datos' | 'salida'
   const [ultimoPagoPerfil, setUltimoPagoPerfil] = useState({ loading: false, data: null })
+  const [ultimasCuotas, setUltimasCuotas] = useState({ loading: false, data: [] }) // ultimas 3 cuotas pagadas del socio en edicion
 
   // Ultimo mes-anio de cuota pagado por el socio cuya ficha esta abierta
   useEffect(() => {
@@ -91,6 +92,19 @@ export default function Socios({ isAdmin = false, isCoach = false }) {
     setDuplicados(dups)
     setShowDuplicados(true)
   }
+
+  // Al editar un socio: sus ultimas 3 cuotas pagadas con la fecha de pago
+  useEffect(() => {
+    if (!modalOpen || !editando) return
+    let activo = true
+    setUltimasCuotas({ loading: true, data: [] })
+    supabase.from('pagos').select('id_pago,mes,anio,monto,fecha_pago')
+      .eq('id_socio', editando.id_caif).eq('id_actividad', 0)
+      .order('anio', { ascending: false }).order('mes', { ascending: false }).limit(3)
+      .then(({ data }) => { if (activo) setUltimasCuotas({ loading: false, data: data || [] }) })
+      .catch(() => { if (activo) setUltimasCuotas({ loading: false, data: [] }) })
+    return () => { activo = false }
+  }, [modalOpen, editando?.id_caif])
 
   async function cargar() {
     setLoading(true)
@@ -894,6 +908,17 @@ Si ya realizaste algun pago o tienes alguna consulta, no dudes en comunicarte co
                         </div>
                       )
                     })()}
+                    <div style={{marginTop:10,borderTop:'0.5px solid #e2e8f0',paddingTop:8}}>
+                      <div style={{fontSize:12,fontWeight:600,color:'var(--text-3)',marginBottom:4}}>&Uacute;ltimas 3 cuotas pagadas</div>
+                      {ultimasCuotas.loading && <div style={{color:'var(--text-3)'}}>Cargando...</div>}
+                      {!ultimasCuotas.loading && ultimasCuotas.data.length === 0 && <div style={{color:'var(--text-3)'}}>Sin cuotas pagadas registradas</div>}
+                      {ultimasCuotas.data.map(c => (
+                        <div key={c.id_pago} style={{display:'flex',justifyContent:'space-between',gap:10,padding:'4px 0'}}>
+                          <span style={{fontWeight:500}}>{MESES[c.mes-1]} {c.anio}</span>
+                          <span style={{color:'var(--text-2)'}}>pagado el {c.fecha_pago ? fmtFechaDMA(c.fecha_pago) : 's/f'} &middot; ${Number(c.monto||0).toLocaleString('es-CL')}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}
