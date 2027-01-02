@@ -54,6 +54,7 @@ function SocioGrupal({ entry, anio, onRemove, onToggleMes, onChangeMonto }) {
 export default function Pagos({ isAdmin = true }) {
   const [modo, setModo] = useState('individual')
   const [actividades, setActividades] = useState([])
+  const [todasAct, setTodasAct] = useState([]) // incluye inactivas: solo para mostrar el nombre real en el historial
 
   // Individual
   const [busqueda, setBusqueda] = useState('')
@@ -100,6 +101,7 @@ export default function Pagos({ isAdmin = true }) {
   // Cargar actividades al montar
   useEffect(() => {
     getActividades().then(setActividades).catch(() => setActividades([]))
+    supabase.from('actividades').select('id_actividad,nombre,activa').then(({ data }) => setTodasAct(data || []))
   }, [])
 
   useEffect(() => {
@@ -488,7 +490,8 @@ export default function Pagos({ isAdmin = true }) {
                     const fd=new Date(b.fecha_pago||0)-new Date(a.fecha_pago||0)
                     return fd!==0?fd:b.mes-a.mes
                   }).map(p=>{
-                    const nomAct = actividades.find(a=>a.id_actividad===Number(p.id_actividad))?.nombre || 'Cuotas'
+                    const actReg = todasAct.find(a=>a.id_actividad===Number(p.id_actividad))
+                    const nomAct = (actReg ? actReg.nombre : 'Actividad N\u00b0 ' + p.id_actividad) + (actReg && actReg.activa === false ? ' (inactiva)' : '')
                     const esCuota = Number(p.id_actividad) === 0
                     const metodoAbrev = { 'Transferencia':'Trans.', 'Efectivo':'Efec.', 'Cheque':'Cheq.' }[p.tipo_pago] || p.tipo_pago
                     return (
@@ -498,7 +501,7 @@ export default function Pagos({ isAdmin = true }) {
                             <span style={{fontWeight:600,fontSize:13}}>{MESES[p.mes-1]} {p.anio}</span>
                             {esCuota
                               ? <span style={{fontSize:10,color:'#64748b'}}>Cuotas</span>
-                              : <span style={{fontSize:10,fontWeight:600,color:'#92400e',background:'#fffbeb',padding:'1px 6px',borderRadius:4,border:'0.5px solid #fde68a'}}>{nomAct}</span>
+                              : <span title={'id_actividad ' + p.id_actividad + ' - no cuenta como cuota mensual'} style={{fontSize:10,fontWeight:600,color:'#92400e',background:'#fffbeb',padding:'1px 6px',borderRadius:4,border:'0.5px solid #fde68a'}}>{nomAct} <span style={{opacity:.6}}>#{p.id_actividad}</span></span>
                             }
                           </div>
                           <div style={{fontSize:11,color:'var(--text-3)',display:'flex',gap:6,flexWrap:'wrap'}}>
