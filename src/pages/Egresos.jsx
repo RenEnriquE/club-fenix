@@ -168,20 +168,15 @@ export default function Egresos({ isAdmin = true }) {
       return fp ? fp.getMonth() + 1 === mesNum : p.mes === mesNum
     })
     const ingActUnicas = actUnicasMes.reduce((a, p) => a + (p.monto || 0), 0)
-    // Cierre contable solo en el mes de su fecha real
-    const cierreMes = movCierre.filter(m => {
-      const fp = m.fecha ? new Date(m.fecha + 'T12:00:00-04:00') : null
-      return fp && fp.getMonth() + 1 === mesNum
-    })
-    const saldoCierreMes = cierreMes.filter(m=>m.tipo==='ingreso').reduce((a,m)=>a+m.monto,0) - cierreMes.filter(m=>m.tipo==='egreso').reduce((a,m)=>a+m.monto,0)
-    const ing = ingMov + ingCuotas + ingTorneos + ingActUnicas + (saldoCierreMes > 0 ? saldoCierreMes : 0)
-    const egr = egrMov + (saldoCierreMes < 0 ? -saldoCierreMes : 0)
-    const total = movsMes.length + cuotasMes.length + torneosMes.length + actUnicasMes.length + cierreMes.length
+    // El cierre contable no es un movimiento del mes: va como fila de saldo anterior al inicio de la tabla
+    const ing = ingMov + ingCuotas + ingTorneos + ingActUnicas
+    const egr = egrMov
+    const total = movsMes.length + cuotasMes.length + torneosMes.length + actUnicasMes.length
     return { mes: mesNum, nombre, ingresos: ing, egresos: egr, saldo: ing - egr, movs: total }
   }).filter(m => m.movs > 0)
 
   // Calcular saldo acumulado mes a mes
-  let acumulado = 0
+  let acumulado = saldoAnterior // el saldo acumulado parte del cierre contable
   const porMesConAcumulado = porMes.map(m => {
     acumulado += m.saldo
     return { ...m, saldoAcumulado: acumulado }
@@ -577,6 +572,15 @@ export default function Egresos({ isAdmin = true }) {
                         </tr>
                       </thead>
                       <tbody>
+                        {saldoAnterior !== 0 && (
+                          <tr style={{ background: '#fffbeb' }}>
+                            <td style={{ fontWeight: 500, color: '#92400e', whiteSpace:'normal' }}>Cierre Contable al 31/12/{anio - 1}</td>
+                            <td style={{ textAlign: 'right', color: saldoAnterior > 0 ? '#16a34a' : '#94a3b8' }}>{saldoAnterior > 0 ? formatMoney(saldoAnterior) : '-'}</td>
+                            <td style={{ textAlign: 'right', color: saldoAnterior < 0 ? '#dc2626' : '#94a3b8' }}>{saldoAnterior < 0 ? formatMoney(-saldoAnterior) : '-'}</td>
+                            <td style={{ textAlign: 'right', fontWeight: 600, color: saldoAnterior >= 0 ? '#1d4ed8' : '#dc2626' }}>{formatMoney(saldoAnterior)}</td>
+                            <td style={{ textAlign: 'center', color: '#64748b', fontSize: 12 }}>-</td>
+                          </tr>
+                        )}
                         {porMesConAcumulado.map(m => (
                           <tr key={m.mes} style={{ cursor: 'pointer' }} onClick={() => setMes(m.mes)}>
                             <td style={{ fontWeight: 500, whiteSpace:'normal', wordBreak:'break-word' }}>{m.nombre} {anio}</td>
