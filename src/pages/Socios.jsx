@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { supabase, insertPersona, updatePersona } from '../lib/supabase'
 import Certificados from './Certificados'
+import { cargarDeudaAnioAnterior } from '../lib/deuda'
 import { estadoSocio, mesesAlDia, mesesPendientes, estadoLabel, MESES, nombreMostrar, cuotaEsperada, SEDES, fmtFechaDMA } from '../lib/helpers'
 
 const ANIO_ACTUAL = new Date().getFullYear()
@@ -98,7 +99,8 @@ export default function Socios({ isAdmin = false, isCoach = false }) {
         supabase.from('personas').select('*').order('id_caif', { ascending: false }),
         supabase.from('pagos').select('id_socio,mes,anio,monto,id_actividad').eq('anio', ANIO_ACTUAL),
         supabase.from('historial_vigencia').select('id_socio'),
-        supabase.from('pagos').select('id_socio,fecha_pago,anio,mes').order('anio',{ascending:true}).order('mes',{ascending:true}).limit(10000) // carga diferida en generarPDF
+        supabase.from('pagos').select('id_socio,fecha_pago,anio,mes').order('anio',{ascending:true}).order('mes',{ascending:true}).limit(10000), // carga diferida en generarPDF
+        cargarDeudaAnioAnterior().catch(() => null)
       ])
       setPersonas(resP.data || [])
       setPagos(resPg.data || [])

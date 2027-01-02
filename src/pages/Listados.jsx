@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
-import { estadoSocio, estadoLabel, SEDES, fmtFechaDMA } from '../lib/helpers'
+import { estadoSocio, estadoLabel, SEDES, fmtFechaDMA, setPagosAnioAnterior } from '../lib/helpers'
 import GrupoCuotas from './GrupoCuotas'
 import VerificarNombres from './VerificarNombres'
 
@@ -97,6 +97,8 @@ export default function Listados() {
           traerTodo(() => supabase.from('pagos').select('id_pago,id_socio,anio,mes,monto,id_actividad,fecha_pago').order('id_pago', { ascending: true })),
         ])
         if (!activo) return
+        // deuda que quedo del anio anterior (cuotas), para el estado de cada socio
+        setPagosAnioAnterior(new Date().getFullYear() - 1, pag.filter(p => p.anio === new Date().getFullYear() - 1 && Number(p.id_actividad) === 0))
         setPersonas(per)
         setPagos(pag)
       } catch (e) {

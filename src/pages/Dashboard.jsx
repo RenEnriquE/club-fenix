@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { saldoCaja } from '../lib/saldo'
+import { cargarDeudaAnioAnterior } from '../lib/deuda'
 import { estadoSocio, mesesPendientes, MESES_SHORT, formatMoney, fmtFechaDMA } from '../lib/helpers'
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, ArcElement, Tooltip, Legend } from 'chart.js'
 import { Bar, Doughnut } from 'react-chartjs-2'
@@ -213,7 +214,8 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
         supabase.from('movimientos').select('id_movimiento,item,tipo,monto,fecha').ilike('item', '%cierre contable%'),
         supabase.from('categorias_movimiento').select('id_categoria,nombre'),
         supabase.from('personas').select('id_caif,nombre_comp,atleta,apoderado,fecha_nac,genero'),
-        traerPagos12().catch(() => null)
+        traerPagos12().catch(() => null),
+        cargarDeudaAnioAnterior().catch(() => null)
     ]).then(([resP, resPg, resPgSaldo, resActDash, resInscDash, resAsisDash, resMov, resCierre, resCategorias, resTodasPersonas, pg12]) => {
       setPagos12(pg12)
       const p = resP.data || []
@@ -304,7 +306,7 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
   // Morosos
   const morososList = atletasSolos
     .filter(p => estadoSocio(p.id_caif,pagos,p.atleta,p) !== 'al-dia')
-    .sort((a,b) => mesesPendientes(b.id_caif,pagos)-mesesPendientes(a.id_caif,pagos))
+    .sort((a,b) => mesesPendientes(b.id_caif,pagos,b)-mesesPendientes(a.id_caif,pagos,a))
     .slice(0,8)
 
   // Estadisticas
@@ -372,7 +374,7 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
             <div className="kpi-label">{k.label}</div>
             <div className="kpi-value" style={k.small?{fontSize:20}:{}}>{k.val}</div>
             <div className="kpi-sub">{k.sub}</div>
-            {k.extra && <div style={{fontSize:12,color:'#94a3b8',marginTop:4}}>{k.extra}</div>}
+            {k.extra && <div style={{fontSize:11,color:'#94a3b8',marginTop:4,whiteSpace:'nowrap'}}>{k.extra}</div>}
             <i className={`ti ${k.icon} kpi-icon`}></i>
           </div>
         ))}
