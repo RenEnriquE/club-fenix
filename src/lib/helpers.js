@@ -74,68 +74,48 @@ function mesHastaCobro() {
   return { mes, anio }
 }
 
-export function estadoSocio(idSocio, pagos, atleta, persona) {
-  if (atleta === 'Apoderado') return 'al-dia'
-
-  const hoy = new Date()
-  const anioActual = hoy.getFullYear()
-  const { mes: mesVigente, anio: anioVigente } = mesHastaCobro()
-
+// Mora de un socio: meses de cuota sin pagar (anio anterior + anio actual hasta el mes vigente),
+// descontando los meses pagados por adelantado (meses posteriores al vigente), que cubren esos atrasos.
+function calcMora(idSocio, pagos, atleta, persona) {
+  const anioActual = new Date().getFullYear()
+  const { mes: mesVigente } = mesHastaCobro()
   const ant = deudaAnioAnterior(idSocio, atleta, persona)
-  const sinAnio = ant.moroso ? 'moroso' : ant.parcial ? 'parcial' : 'al-dia'
+  let sinPagar = ant.meses
+  let parcial = ant.parcial
 
-  // Si aun no hay mes vigente (primeros 5 dias de enero), solo cuenta lo que quedo del anio anterior
-  if (mesVigente < 1) return sinAnio
-
-  const mesDesde = mesDesdeCobro(persona, anioActual)
-  if (mesDesde > mesVigente) return sinAnio
-
-  // Pagos de cuotas del socio en el año actual
   const pagosSocio = pagos.filter(p =>
     p.id_socio === idSocio &&
     p.anio === anioActual &&
     Number(p.id_actividad) === 0
   )
+  const porMes = {}
+  pagosSocio.forEach(p => { porMes[p.mes] = (porMes[p.mes] || 0) + (p.monto || 0) })
 
-  // Verificar cada mes desde el ingreso hasta el mes vigente
-  let tieneParcial = ant.parcial
-  let tieneMoroso = ant.moroso
-
-  for (let m = mesDesde; m <= mesVigente; m++) {
-    const esperado = cuotaEsperada(atleta, anioActual, m)
-    const pagadoMes = pagosSocio.filter(p => p.mes === m).reduce((a, p) => a + (p.monto || 0), 0)
-
-    if (pagadoMes === 0) {
-      tieneMoroso = true
-    } else if (pagadoMes < esperado) {
-      tieneParcial = true
+  const mesDesde = mesDesdeCobro(persona, anioActual)
+  if (mesVigente >= 1 && mesDesde <= mesVigente) {
+    for (let m = mesDesde; m <= mesVigente; m++) {
+      const pagadoMes = porMes[m] || 0
+      if (pagadoMes === 0) sinPagar++
+      else if (pagadoMes < cuotaEsperada(atleta, anioActual, m)) parcial = true
     }
   }
 
-  if (tieneMoroso) return 'moroso'
-  if (tieneParcial) return 'parcial'
+  // Meses pagados por adelantado
+  const adelantados = Object.keys(porMes).filter(m => Number(m) > mesVigente && porMes[m] > 0).length
+  const pendientes = Math.max(0, sinPagar - adelantados)
+  return { pendientes, parcial }
+}
+
+export function estadoSocio(idSocio, pagos, atleta, persona) {
+  if (atleta === 'Apoderado') return 'al-dia'
+  const r = calcMora(idSocio, pagos, atleta, persona)
+  if (r.pendientes > 0) return 'moroso'
+  if (r.parcial) return 'parcial'
   return 'al-dia'
 }
 
 export function mesesPendientes(idSocio, pagos, persona) {
-  const hoy = new Date()
-  const anioActual = hoy.getFullYear()
-  const { mes: mesVigente } = mesHastaCobro()
-
-  const antMeses = deudaAnioAnterior(idSocio, persona?.atleta, persona).meses
-  if (mesVigente < 1) return antMeses
-
-  const mesDesde = mesDesdeCobro(persona, anioActual)
-  if (mesDesde > mesVigente) return antMeses
-
-  const mesesPagados = pagos.filter(p =>
-    p.id_socio === idSocio &&
-    p.anio === anioActual &&
-    Number(p.id_actividad) === 0
-  ).map(p => p.mes)
-
-  return Array.from({ length: mesVigente - mesDesde + 1 }, (_, i) => i + mesDesde)
-    .filter(m => !mesesPagados.includes(m)).length + antMeses
+  return calcMora(idSocio, pagos, persona?.atleta, persona).pendientes
 }
 
 export function mesesAlDia(idSocio, anio, pagos) {
