@@ -63,6 +63,7 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
   const [saldoDetalle, setSaldoDetalle] = useState(null)
   const [verSaldo, setVerSaldo] = useState(false)
   const [pagos12, setPagos12] = useState(null) // pagos de los ultimos 12 meses moviles
+  const [otros12, setOtros12] = useState(null) // ingresos manuales (movimientos) de los ultimos 12 meses
   const [actSelDash, setActSelDash] = useState(null)
   const [torneosProx, setTorneosProx] = useState([]) // ediciones por venir de torneos activos
   const [torneoSelId, setTorneoSelId] = useState(null)
@@ -200,6 +201,22 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
     return todo
   }
 
+  // Otros ingresos: movimientos manuales de tipo ingreso (sin el cierre contable)
+  async function traerOtros12() {
+    const h = new Date()
+    const ini = new Date(h.getFullYear(), h.getMonth() - 11, 1)
+    const iniISO = ini.getFullYear() + '-' + String(ini.getMonth() + 1).padStart(2, '0') + '-01'
+    let todo = [], desde = 0
+    for (;;) {
+      const { data, error } = await supabase.from('movimientos').select('id_movimiento,item,monto,fecha').eq('tipo', 'ingreso').gte('fecha', iniISO).order('id_movimiento').range(desde, desde + 999)
+      if (error) throw error
+      todo = todo.concat(data || [])
+      if (!data || data.length < 1000) break
+      desde += 1000
+    }
+    return todo.filter(m => !/cierre contable/i.test(m.item || ''))
+  }
+
   useEffect(() => {
     if (!cached) setLoading(true)
     else setRefreshing(true)
@@ -215,9 +232,11 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
         supabase.from('categorias_movimiento').select('id_categoria,nombre'),
         supabase.from('personas').select('id_caif,nombre_comp,atleta,apoderado,fecha_nac,genero'),
         traerPagos12().catch(() => null),
-        cargarDeudaAnioAnterior().catch(() => null)
-    ]).then(([resP, resPg, resPgSaldo, resActDash, resInscDash, resAsisDash, resMov, resCierre, resCategorias, resTodasPersonas, pg12]) => {
+        cargarDeudaAnioAnterior().catch(() => null),
+        traerOtros12().catch(() => null)
+    ]).then(([resP, resPg, resPgSaldo, resActDash, resInscDash, resAsisDash, resMov, resCierre, resCategorias, resTodasPersonas, pg12, _deuda, ot12]) => {
       setPagos12(pg12)
+      setOtros12(ot12)
       const p = resP.data || []
       const pg = resPg.data || []
       setPersonas(p); setPagos(pg)
@@ -297,10 +316,16 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
     const d = new Date(anio, mesActual - 1 - (11 - i), 1)
     return { y: d.getFullYear(), m: d.getMonth() + 1, label: MESES_SHORT[d.getMonth()] + ' ' + String(d.getFullYear()).slice(2) }
   })
-  const ingr12 = pagos12 ? meses12.map(x => pagos12.filter(p => {
-    if (p.fecha_pago) return Number(String(p.fecha_pago).slice(0, 4)) === x.y && Number(String(p.fecha_pago).slice(5, 7)) === x.m
-    return p.anio === x.y && p.mes === x.m
-  }).reduce((a, p) => a + (p.monto || 0), 0)) : null
+  const enMes = (x, fp, a, m) => fp ? (Number(String(fp).slice(0, 4)) === x.y && Number(String(fp).slice(5, 7)) === x.m) : (a === x.y && m === x.m)
+  const sumaMes = (lista, x, fechaDe) => lista.reduce((t, p) => t + (enMes(x, fechaDe(p), p.anio, p.mes) ? (p.monto || 0) : 0), 0)
+  const serie12 = pagos12 ? {
+    cuotas: meses12.map(x => sumaMes(pagos12.filter(p => Number(p.id_actividad) === 0), x, p => p.fecha_pago)),
+    torneos: meses12.map(x => sumaMes(pagos12.filter(p => Number(p.id_actividad) === 999), x, p => p.fecha_pago)),
+    actividades: meses12.map(x => sumaMes(pagos12.filter(p => Number(p.id_actividad) !== 0 && Number(p.id_actividad) !== 999), x, p => p.fecha_pago)),
+    otros: meses12.map(x => otros12 ? otros12.reduce((t, m) => t + (enMes(x, m.fecha, null, null) ? (m.monto || 0) : 0), 0) : 0)
+  } : null
+  const ingr12 = serie12 ? meses12.map((_, i) => serie12.cuotas[i] + serie12.torneos[i] + serie12.actividades[i] + serie12.otros[i]) : null
+  const tot12 = serie12 ? Object.fromEntries(Object.entries(serie12).map(([k, v]) => [k, v.reduce((a, n) => a + n, 0)])) : null
   const total12 = ingr12 ? ingr12.reduce((a, v) => a + v, 0) : 0
 
   // Morosos
@@ -994,11 +1019,24 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
       <div className="two-col">
         <div className="card">
           <div className="card-title"><i className="ti ti-chart-bar"></i>{ingr12 ? 'Ingresos mensuales (ultimos 12 meses)' : 'Ingresos mensuales ' + anio}</div>
-          {ingr12 && <div style={{fontSize:12,color:'var(--text-3)',marginTop:-6,marginBottom:6}}>Total 12 meses: {formatMoney(total12)}</div>}
-          <div style={{position:'relative',height:200}}>
-            <Bar data={{labels:ingr12?meses12.map(x=>x.label):MESES_SHORT,datasets:[{label:'Ingresos',data:ingr12||ingrMes,backgroundColor:'#2e7d52',borderRadius:4}]}}
-              options={{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
-                scales:{y:{ticks:{callback:v=>'$'+v.toLocaleString('es-CL')},grid:{color:'rgba(0,0,0,.05)'}},x:{grid:{display:false},ticks:{font:{size:10}}}}}}/>
+          {ingr12 && <div style={{fontSize:12,color:'var(--text-3)',marginTop:-6,marginBottom:6}}>Total 12 meses: {formatMoney(total12)}<br/>Cuotas {formatMoney(tot12.cuotas)} &middot; Actividades {formatMoney(tot12.actividades)} &middot; Torneos {formatMoney(tot12.torneos)} &middot; Otros {formatMoney(tot12.otros)}</div>}
+          <div style={{position:'relative',height:ingr12?260:200}}>
+            {ingr12 ? (
+              <Bar data={{labels:meses12.map(x=>x.label),datasets:[
+                {label:'Cuotas',data:serie12.cuotas,backgroundColor:'#2e7d52',borderRadius:2},
+                {label:'Actividades',data:serie12.actividades,backgroundColor:'#2563eb',borderRadius:2},
+                {label:'Torneos',data:serie12.torneos,backgroundColor:'#d97706',borderRadius:2},
+                {label:'Otros',data:serie12.otros,backgroundColor:'#94a3b8',borderRadius:2}
+              ]}}
+                options={{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+                  plugins:{legend:{position:'bottom',labels:{font:{size:11},boxWidth:12,padding:10}},
+                    tooltip:{callbacks:{label:c=>c.parsed.y?` ${c.dataset.label}: $${c.parsed.y.toLocaleString('es-CL')}`:null,footer:it=>'Total: $'+it.reduce((a,c)=>a+c.parsed.y,0).toLocaleString('es-CL')}}},
+                  scales:{y:{stacked:true,ticks:{callback:v=>'$'+v.toLocaleString('es-CL')},grid:{color:'rgba(0,0,0,.05)'}},x:{stacked:true,grid:{display:false},ticks:{font:{size:10}}}}}}/>
+            ) : (
+              <Bar data={{labels:MESES_SHORT,datasets:[{label:'Ingresos',data:ingrMes,backgroundColor:'#2e7d52',borderRadius:4}]}}
+                options={{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
+                  scales:{y:{ticks:{callback:v=>'$'+v.toLocaleString('es-CL')},grid:{color:'rgba(0,0,0,.05)'}},x:{grid:{display:false},ticks:{font:{size:10}}}}}}/>
+            )}
           </div>
         </div>
         <div className="card">
