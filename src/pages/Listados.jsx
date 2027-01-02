@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
-import { estadoSocio, estadoLabel, SEDES, fmtFechaDMA, setPagosAnioAnterior } from '../lib/helpers'
+import { estadoSocio, estadoLabel, SEDES, fmtFechaDMA, setPagosAnioAnterior, fechaNacPorConfirmar } from '../lib/helpers'
 import GrupoCuotas from './GrupoCuotas'
 import VerificarNombres from './VerificarNombres'
 
@@ -72,6 +72,7 @@ const FILTROS_INI = {
   tipo: '',
   sede: '',
   genero: '',
+  nacim: '', // '' todos | 'real' fecha conocida | 'confirmar' 01-01 provisional | 'sin' sin fecha
   cuotas: '',
   edadOpMin: '>=', edadMin: '',
   edadOpMax: '<', edadMax: '',
@@ -174,6 +175,9 @@ export default function Listados() {
         if (f.genero === 'M' && !g.includes('masc')) return false
         if (f.genero === 'O' && (g.includes('fem') || g.includes('masc'))) return false
       }
+      if (f.nacim === 'real' && (!p.fecha_nac || fechaNacPorConfirmar(p.fecha_nac))) return false
+      if (f.nacim === 'confirmar' && !fechaNacPorConfirmar(p.fecha_nac)) return false
+      if (f.nacim === 'sin' && p.fecha_nac) return false
       if (f.cuotas && r.cuotas !== f.cuotas) return false
       if (edMin !== null || edMax !== null) {
         if (r.edad === null) return false
@@ -206,6 +210,7 @@ export default function Listados() {
     if (f.tipo) d.push('Tipo de socio: ' + f.tipo)
     if (f.sede) d.push('Sede: ' + (f.sede === '__sin' ? 'sin asignar' : f.sede))
     if (f.genero) d.push('G\u00e9nero: ' + (f.genero === 'F' ? 'Femenino' : f.genero === 'M' ? 'Masculino' : 'Otro'))
+    if (f.nacim) d.push('Fecha de nacimiento: ' + (f.nacim === 'real' ? 'conocida' : f.nacim === 'confirmar' ? 'por confirmar (01-01)' : 'sin fecha'))
     if (f.cuotas) d.push('Estado de cuotas: ' + estadoLabel(f.cuotas) + ' (solo socios vigentes)')
     if (f.edadMin !== '') d.push('Edad ' + OP_TXT[f.edadOpMin] + ' ' + f.edadMin + ' a\u00f1os')
     if (f.edadMax !== '') d.push('Edad ' + OP_TXT[f.edadOpMax] + ' ' + f.edadMax + ' a\u00f1os')
@@ -220,7 +225,7 @@ export default function Listados() {
   async function descargarExcel() {
     const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.1/package/xlsx.mjs')
     const enc = [
-      'ID', 'Nombre completo', 'RUT', 'G\u00e9nero', 'Fecha de nacimiento', 'Edad', 'Tipo de socio',
+      'ID', 'Nombre completo', 'RUT', 'G\u00e9nero', 'Fecha de nacimiento', 'Fecha nac. por confirmar', 'Edad', 'Tipo de socio',
       'Sede', 'Estado', 'Estado de cuotas', 'Fecha de ingreso', 'Antig\u00fcedad (meses)', 'Antig\u00fcedad',
       'Celular', 'E-mail', 'Apoderado',
     ]
@@ -230,6 +235,7 @@ export default function Listados() {
       rutFormateado(r.p),
       r.p.genero || '',
       fmtFecha(r.p.fecha_nac),
+      fechaNacPorConfirmar(r.p.fecha_nac) ? 'S\u00ed' : '',
       r.edad === null ? '' : r.edad,
       r.p.atleta || '',
       r.p.sede || '',
@@ -244,7 +250,7 @@ export default function Listados() {
     ])
     const ws = XLSX.utils.aoa_to_sheet([enc, ...datos])
     ws['!cols'] = [
-      { wch: 7 }, { wch: 38 }, { wch: 14 }, { wch: 11 }, { wch: 18 }, { wch: 6 }, { wch: 16 },
+      { wch: 7 }, { wch: 38 }, { wch: 14 }, { wch: 11 }, { wch: 18 }, { wch: 12 }, { wch: 6 }, { wch: 16 },
       { wch: 14 }, { wch: 10 }, { wch: 16 }, { wch: 18 }, { wch: 18 }, { wch: 16 }, { wch: 14 }, { wch: 30 }, { wch: 28 },
     ]
     ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: datos.length, c: enc.length - 1 } }) }
@@ -317,6 +323,15 @@ export default function Listados() {
                   <option value="F">Femenino</option>
                   <option value="M">Masculino</option>
                   <option value="O">Otro</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Fecha de nacimiento</label>
+                <select value={f.nacim} onChange={e => set('nacim', e.target.value)}>
+                  <option value="">Todas</option>
+                  <option value="real">Conocida</option>
+                  <option value="confirmar">Por confirmar (01-01)</option>
+                  <option value="sin">Sin fecha</option>
                 </select>
               </div>
               <div className="form-group">
@@ -424,6 +439,7 @@ export default function Listados() {
                   <tr>
                     <th>ID</th>
                     <th>Nombre</th>
+                    <th>Nacimiento</th>
                     <th>Edad</th>
                     <th>G&eacute;nero</th>
                     <th>Tipo</th>
@@ -438,6 +454,7 @@ export default function Listados() {
                     <tr key={r.p.id_caif}>
                       <td>{r.p.id_caif}</td>
                       <td>{r.nombre}</td>
+                      <td style={{whiteSpace:'nowrap'}}>{r.p.fecha_nac ? fmtFecha(r.p.fecha_nac) : '-'}{fechaNacPorConfirmar(r.p.fecha_nac) && <span title="Fecha provisional: 01-01 por confirmar" style={{marginLeft:4,fontSize:10,fontWeight:700,color:'#b45309',background:'#fffbeb',border:'0.5px solid #fde68a',borderRadius:4,padding:'0 4px'}}>?</span>}</td>
                       <td>{r.edad === null ? '-' : r.edad}</td>
                       <td>{r.p.genero || '-'}</td>
                       <td>{r.p.atleta || '-'}</td>

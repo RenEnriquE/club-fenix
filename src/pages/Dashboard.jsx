@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { saldoCaja } from '../lib/saldo'
 import { cargarDeudaAnioAnterior } from '../lib/deuda'
-import { estadoSocio, mesesPendientes, MESES_SHORT, formatMoney, fmtFechaDMA } from '../lib/helpers'
+import { fechaNacPorConfirmar, estadoSocio, mesesPendientes, MESES_SHORT, formatMoney, fmtFechaDMA } from '../lib/helpers'
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, ArcElement, Tooltip, Legend } from 'chart.js'
 import { Bar, Doughnut } from 'react-chartjs-2'
 
@@ -353,7 +353,7 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
 
   // Cumpleaneros
   const cumpleaneros = personas
-    .filter(p => { if(!p.fecha_nac) return false; return new Date(p.fecha_nac+'T12:00:00-04:00').getMonth()+1===mesActual })
+    .filter(p => { if(!p.fecha_nac || fechaNacPorConfirmar(p.fecha_nac)) return false; return new Date(p.fecha_nac+'T12:00:00-04:00').getMonth()+1===mesActual })
     .map(p => { const fn=new Date(p.fecha_nac+'T12:00:00-04:00'); const mes=String(fn.getMonth()+1).padStart(2,'0'); const dia=String(fn.getDate()).padStart(2,'0'); const fnAnio=new Date(anio+'-'+mes+'-'+dia+'T12:00:00-04:00'); return {...p,dia:fn.getDate(),diaSemana:DIAS_SEMANA[fnAnio.getDay()]} })
     .sort((a,b)=>a.dia-b.dia)
 

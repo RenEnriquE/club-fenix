@@ -1,5 +1,9 @@
 export const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 export const MESES_SHORT = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
+// Fecha de nacimiento con dia y mes 01-01: se uso como valor provisional cuando no se conoce la fecha real
+export function fechaNacPorConfirmar(fechaNac) {
+  return !!fechaNac && String(fechaNac).slice(5, 10) === '01-01'
+}
 export const AÑOS = [2024, 2025, 2026, 2027]
 
 // Sedes de entrenamiento (columna personas.sede, ver supabase_sede.sql)
