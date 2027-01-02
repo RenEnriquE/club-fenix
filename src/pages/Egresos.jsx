@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { formatMoney, fmtFechaDMA } from '../lib/helpers'
+import { saldoAnterior as calcSaldoAnterior } from '../lib/saldo'
 
 const MESES_ES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 const METODOS = ['Transferencia','Efectivo','Cheque']
@@ -31,6 +32,7 @@ export default function Egresos({ isAdmin = true }) {
   const [torneos, setTorneos] = useState([])
   const [pagosActUnicas, setPagosActUnicas] = useState([])
   const [saldoAnterior, setSaldoAnterior] = useState(0)
+  const [arrastres, setArrastres] = useState([]) // resultado de los anios cerrados que se arrastran al saldo
   const [movCierre, setMovCierre] = useState([]) // pagos de actividades unicas (no cuotas, no torneos)
   const [actividadesUnicas, setActividadesUnicas] = useState([]) // actividades tipo 'unico' que no son torneos
 
@@ -79,7 +81,12 @@ export default function Egresos({ isAdmin = true }) {
       .ilike('item', '%cierre contable%')
     const ingCierre = (cierreData||[]).filter(m=>m.tipo==='ingreso').reduce((a,m)=>a+m.monto,0)
     const egrCierre = (cierreData||[]).filter(m=>m.tipo==='egreso').reduce((a,m)=>a+m.monto,0)
-    setSaldoAnterior(ingCierre - egrCierre)
+    // Saldo de apertura + resultado de los anios anteriores (antes solo se sumaba el cierre contable)
+    let saldoPrev = ingCierre - egrCierre
+    let arr = []
+    try { const sa = await calcSaldoAnterior(anio); saldoPrev = sa.saldo; arr = sa.arrastres } catch (e) { /* si falla, queda solo el cierre contable */ }
+    setSaldoAnterior(saldoPrev)
+    setArrastres(arr)
     setMovCierre(cierreData || [])
 
     const [{ data }, { data: dataCuotas }, { data: dataTorneos }, { data: dataPageActU }] = await Promise.all([q, qc, qt, qau])
@@ -369,7 +376,7 @@ export default function Egresos({ isAdmin = true }) {
                         </div>
                         {expandidaC && (
                           <div style={{borderTop:'0.5px solid #fde68a'}}>
-                            {movCierre.map(m => (
+                            {arrastres.length === 0 && movCierre.map(m => (
                               <div key={m.id_movimiento} style={{padding:'8px 12px 8px 30px',borderTop:'0.5px solid #fef3c7',display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:6,fontSize:12}}>
                                 <div>
                                   <div style={{color:'var(--text-2)'}}>{m.item}</div>
@@ -380,6 +387,19 @@ export default function Egresos({ isAdmin = true }) {
                                 </span>
                               </div>
                             ))}
+                            {arrastres.length > 0 && (() => {
+                              const u = arrastres[arrastres.length - 1]
+                              const fila = (tipo, monto) => (
+                                <div style={{padding:'8px 12px 8px 30px',borderTop:'0.5px solid #fef3c7',display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:6,fontSize:13}}>
+                                  <div>
+                                    <div style={{color:'var(--text-2)'}}>Cierre Contable al 31/12/{u.anio}</div>
+                                    <div style={{color:'#94a3b8',fontSize:11}}>{tipo === 'ingreso' ? 'Total ingresos ' : 'Total egresos '}{u.anio} (se actualiza solo)</div>
+                                  </div>
+                                  <span style={{fontWeight:600,color:tipo==='ingreso'?'#16a34a':'#dc2626'}}>{tipo==='ingreso'?'+':'-'}{formatMoney(monto)}</span>
+                                </div>
+                              )
+                              return <>{fila('ingreso', u.ingresos)}{fila('egreso', u.egresos)}</>
+                            })()}
                           </div>
                         )}
                       </div>

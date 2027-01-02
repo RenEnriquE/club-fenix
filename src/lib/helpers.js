@@ -41,7 +41,10 @@ function mesHastaCobro() {
   const anio = hoy.getFullYear()
   // Si estamos en los primeros 5 dias del mes, el mes actual aun no vence
   if (dia <= 5) {
-    return { mes: mes - 1 === 0 ? 12 : mes - 1, anio: mes - 1 === 0 ? anio - 1 : anio }
+    // Del 1 al 5 de enero aun no vence ninguna cuota del anio en curso: mes 0 (todos al dia).
+    // (antes devolvia 12, y se exigian los 12 meses del anio nuevo: todos quedaban morosos)
+    if (mes === 1) return { mes: 0, anio }
+    return { mes: mes - 1, anio }
   }
   return { mes, anio }
 }

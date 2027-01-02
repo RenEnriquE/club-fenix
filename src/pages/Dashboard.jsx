@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
+import { saldoCaja } from '../lib/saldo'
 import { estadoSocio, mesesPendientes, MESES_SHORT, formatMoney, fmtFechaDMA } from '../lib/helpers'
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, ArcElement, Tooltip, Legend } from 'chart.js'
 import { Bar, Doughnut } from 'react-chartjs-2'
@@ -58,6 +59,9 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
   const [categoriasDash, setCategoriasDash] = useState([])
   const [todasPersonas, setTodasPersonas] = useState([])
   const [saldoMovimientos, setSaldoMovimientos] = useState(null)
+  const [saldoDetalle, setSaldoDetalle] = useState(null)
+  const [verSaldo, setVerSaldo] = useState(false)
+  const [pagos12, setPagos12] = useState(null) // pagos de los ultimos 12 meses moviles
   const [actSelDash, setActSelDash] = useState(null)
   const [torneosProx, setTorneosProx] = useState([]) // ediciones por venir de torneos activos
   const [torneoSelId, setTorneoSelId] = useState(null)
@@ -178,6 +182,23 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
     }))
   }
 
+  // Pagos desde hace 12 meses moviles (de a 1000, limite por defecto de Supabase)
+  async function traerPagos12() {
+    const h = new Date()
+    const ini = new Date(h.getFullYear(), h.getMonth() - 11, 1)
+    const iniISO = ini.getFullYear() + '-' + String(ini.getMonth() + 1).padStart(2, '0') + '-01'
+    let todo = [], desde = 0
+    for (;;) {
+      const { data, error } = await supabase.from('pagos').select('monto,mes,anio,fecha_pago,id_actividad')
+        .or(`fecha_pago.gte.${iniISO},anio.gte.${h.getFullYear() - 1}`).range(desde, desde + 999)
+      if (error) throw error
+      todo = todo.concat(data || [])
+      if (!data || data.length < 1000) break
+      desde += 1000
+    }
+    return todo
+  }
+
   useEffect(() => {
     if (!cached) setLoading(true)
     else setRefreshing(true)
@@ -188,11 +209,13 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
         supabase.from('actividades').select('*').eq('mostrar_dashboard', true).eq('tipo_cobro', 'unico'),
         supabase.from('actividad_inscripciones').select('*'),
         supabase.from('actividad_asistentes').select('*'),
-        supabase.from('movimientos').select('tipo,monto,fecha,id_categoria').gte('fecha', `${anio}-01-01`).lte('fecha', `${anio}-12-31`),
-        supabase.from('movimientos').select('tipo,monto').ilike('item', '%cierre contable%'),
+        supabase.from('movimientos').select('id_movimiento,item,tipo,monto,fecha,id_categoria').gte('fecha', `${anio}-01-01`).lte('fecha', `${anio}-12-31`),
+        supabase.from('movimientos').select('id_movimiento,item,tipo,monto,fecha').ilike('item', '%cierre contable%'),
         supabase.from('categorias_movimiento').select('id_categoria,nombre'),
-        supabase.from('personas').select('id_caif,nombre_comp,atleta,apoderado,fecha_nac,genero')
-    ]).then(([resP, resPg, resPgSaldo, resActDash, resInscDash, resAsisDash, resMov, resCierre, resCategorias, resTodasPersonas]) => {
+        supabase.from('personas').select('id_caif,nombre_comp,atleta,apoderado,fecha_nac,genero'),
+        traerPagos12().catch(() => null)
+    ]).then(([resP, resPg, resPgSaldo, resActDash, resInscDash, resAsisDash, resMov, resCierre, resCategorias, resTodasPersonas, pg12]) => {
+      setPagos12(pg12)
       const p = resP.data || []
       const pg = resPg.data || []
       setPersonas(p); setPagos(pg)
@@ -204,13 +227,18 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
       setTodasPersonas(resTodasPersonas?.data || [])
       // Calcular saldo = ingresos manuales + pagos con fecha_pago en el año - egresos
       const movs = resMov?.data || []
-      const ingMovs = movs.filter(m=>m.tipo==='ingreso').reduce((a,m)=>a+m.monto,0)
-      const egrMovs = movs.filter(m=>m.tipo==='egreso').reduce((a,m)=>a+m.monto,0)
+      // El cierre contable se cuenta una sola vez (como saldo anterior): se excluye de los movimientos del anio
+      const idsCierre = (resCierre?.data || []).map(m => m.id_movimiento)
+      const esCierre = m => idsCierre.includes(m.id_movimiento) || /cierre contable/i.test(m.item || '')
+      const ingMovs = movs.filter(m=>m.tipo==='ingreso' && !esCierre(m)).reduce((a,m)=>a+m.monto,0)
+      const egrMovs = movs.filter(m=>m.tipo==='egreso' && !esCierre(m)).reduce((a,m)=>a+m.monto,0)
       // Pagos filtrados por fecha_pago real del año para el saldo
       const todosPagos = (resPgSaldo?.data||[]).reduce((a,p)=>a+p.monto,0)
       const cierreData = resCierre?.data || []
       const saldoCierre = cierreData.filter(m=>m.tipo==='ingreso').reduce((a,m)=>a+m.monto,0) - cierreData.filter(m=>m.tipo==='egreso').reduce((a,m)=>a+m.monto,0)
       setSaldoMovimientos(ingMovs + todosPagos - egrMovs + saldoCierre)
+      // Saldo con arrastre de anios anteriores (mismo calculo que la pagina Egresos)
+      saldoCaja(anio).then(r => { setSaldoMovimientos(r.saldo); setSaldoDetalle(r) }).catch(() => {})
       // Solo guardar en cache si hay datos reales
       if (p.length > 0) saveCache({ personas: p, pagos: pg })
       setLoading(false); setRefreshing(false)
@@ -249,6 +277,8 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
   const parcial = atletasSolos.filter(p => estadoSocio(p.id_caif, pagos, p.atleta, p) === 'parcial').length
   const ingTotal = pagos.reduce((a,p) => a+(p.monto||0), 0)
   const ingCuotas = pagos.filter(p => Number(p.id_actividad) === 0).reduce((a,p) => a+(p.monto||0), 0)
+  const pagosPrev = pagos12 ? pagos12.filter(p => p.anio === anio - 1) : null
+  const ingPrev = pagosPrev ? (isAdmin ? pagosPrev.reduce((a,p) => a+(p.monto||0), 0) : pagosPrev.filter(p => Number(p.id_actividad) === 0).reduce((a,p) => a+(p.monto||0), 0)) : null
   const ingrMes = MESES_SHORT.map((_,i) => {
     const mesNum = i + 1
     return pagos.filter(p => {
@@ -259,6 +289,17 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
       return p.mes === mesNum && p.anio === anio
     }).reduce((a, p) => a + (p.monto || 0), 0)
   })
+
+  // Ingresos de los ultimos 12 meses moviles (por fecha de pago; si no hay, por mes/anio del pago)
+  const meses12 = Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(anio, mesActual - 1 - (11 - i), 1)
+    return { y: d.getFullYear(), m: d.getMonth() + 1, label: MESES_SHORT[d.getMonth()] + ' ' + String(d.getFullYear()).slice(2) }
+  })
+  const ingr12 = pagos12 ? meses12.map(x => pagos12.filter(p => {
+    if (p.fecha_pago) return Number(String(p.fecha_pago).slice(0, 4)) === x.y && Number(String(p.fecha_pago).slice(5, 7)) === x.m
+    return p.anio === x.y && p.mes === x.m
+  }).reduce((a, p) => a + (p.monto || 0), 0)) : null
+  const total12 = ingr12 ? ingr12.reduce((a, v) => a + v, 0) : 0
 
   // Morosos
   const morososList = atletasSolos
@@ -324,17 +365,44 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
           {label:'Al dia', val:alDia, sub:`cuota ${anio} al corriente`, icon:'ti-circle-check', cls:'green'},
           {label:'Morosos', val:morosos, sub:`sin pago en ${anio}`, icon:'ti-alert-circle', cls:'red'},
           {label:'Pago parcial', val:parcial, sub:'meses pendientes', icon:'ti-clock', cls:'amber'},
-          {label:isAdmin?`Ingresos ${anio}`:`Ingresos Cuotas ${anio}`, val:isAdmin?formatMoney(ingTotal):formatMoney(ingCuotas), sub:isAdmin?'total recaudado':'cuotas adultos y ninos', icon:'ti-coin', cls:'', small:true},
-          ...(saldoMovimientos !== null ? [{label:'Saldo en caja', val:formatMoney(saldoMovimientos), sub:'ingresos menos egresos', icon:'ti-wallet', cls: saldoMovimientos >= 0 ? 'green' : 'red', small:true}] : []),
+          {label:isAdmin?`Ingresos ${anio}`:`Ingresos Cuotas ${anio}`, val:isAdmin?formatMoney(ingTotal):formatMoney(ingCuotas), sub:isAdmin?'total recaudado':'cuotas adultos y ninos', extra: ingPrev !== null ? `Ingresos ${anio-1}: ${formatMoney(ingPrev)}` : null, icon:'ti-coin', cls:'', small:true},
+          ...(saldoMovimientos !== null ? [{label:'Saldo en caja', val:formatMoney(saldoMovimientos), sub:'toca para ver el detalle', onClick:()=>setVerSaldo(true), icon:'ti-wallet', cls: saldoMovimientos >= 0 ? 'green' : 'red', small:true}] : []),
         ].map((k,i) => (
-          <div key={i} className={`kpi ${k.cls}`}>
+          <div key={i} className={`kpi ${k.cls}`} onClick={k.onClick} style={k.onClick?{cursor:'pointer'}:undefined}>
             <div className="kpi-label">{k.label}</div>
             <div className="kpi-value" style={k.small?{fontSize:20}:{}}>{k.val}</div>
             <div className="kpi-sub">{k.sub}</div>
+            {k.extra && <div style={{fontSize:12,color:'#94a3b8',marginTop:4}}>{k.extra}</div>}
             <i className={`ti ${k.icon} kpi-icon`}></i>
           </div>
         ))}
       </div>
+
+      {verSaldo && saldoDetalle && (
+        <div className="modal-bg open" onClick={e => e.target === e.currentTarget && setVerSaldo(false)}>
+          <div className="modal" style={{width:'min(460px,95vw)'}}>
+            <div className="modal-header"><h2>Como se calcula el saldo en caja</h2><button className="modal-close" onClick={()=>setVerSaldo(false)}>&times;</button></div>
+            {[
+              [`Cierre contable al 31/12/${anio - 1}`, saldoDetalle.anterior || 0],
+              [`Cuotas, torneos y actividades cobradas en ${anio}`, saldoDetalle.flujo.pagos],
+              [`Otros ingresos registrados en ${anio}`, saldoDetalle.flujo.ingManual],
+              [`Egresos de ${anio}`, -saldoDetalle.flujo.egresos]
+            ].map(([t,v],i) => (
+              <div key={i} style={{display:'flex',justifyContent:'space-between',gap:12,padding:'7px 0',borderBottom:'0.5px solid #e2e8f0',fontSize:14}}>
+                <span>{t}</span><b style={{color:v<0?'#dc2626':'inherit',whiteSpace:'nowrap'}}>{v<0?'-':''}{formatMoney(Math.abs(v))}</b>
+              </div>
+            ))}
+            <div style={{display:'flex',justifyContent:'space-between',padding:'10px 0',fontSize:16,fontWeight:700}}><span>Saldo en caja</span><span>{formatMoney(saldoMovimientos)}</span></div>
+            {saldoDetalle.cierres && saldoDetalle.cierres.length > 0 && (
+              <div style={{fontSize:12,color:'var(--text-3)'}}>
+                Cierre contable registrado: {saldoDetalle.cierres.map(c => `${c.tipo === 'egreso' ? '-' : ''}${formatMoney(c.monto)} (${c.fecha ? fmtFechaDMA(c.fecha) : 's/f'})`).join(', ')}.
+              </div>
+            )}
+            <p style={{fontSize:11,color:'var(--text-3)',margin:'8px 0 0'}}>Es el mismo c&aacute;lculo de la p&aacute;gina Egresos: cierre contable, m&aacute;s el resultado de cada a&ntilde;o anterior, m&aacute;s lo recaudado y gastado este a&ntilde;o.</p>
+            <div style={{display:'flex',justifyContent:'flex-end',marginTop:10}}><button className="btn" onClick={()=>setVerSaldo(false)}>Cerrar</button></div>
+          </div>
+        </div>
+      )}
 
       {/* Torneos por venir (activos) */}
       {(isAdmin || isCoach) && torneosProx.length > 0 && (
@@ -923,9 +991,10 @@ export default function Dashboard({ isAdmin = true, isCoach = false }) {
       {/* Graficos */}
       <div className="two-col">
         <div className="card">
-          <div className="card-title"><i className="ti ti-chart-bar"></i>Ingresos mensuales {anio}</div>
+          <div className="card-title"><i className="ti ti-chart-bar"></i>{ingr12 ? 'Ingresos mensuales (ultimos 12 meses)' : 'Ingresos mensuales ' + anio}</div>
+          {ingr12 && <div style={{fontSize:12,color:'var(--text-3)',marginTop:-6,marginBottom:6}}>Total 12 meses: {formatMoney(total12)}</div>}
           <div style={{position:'relative',height:200}}>
-            <Bar data={{labels:MESES_SHORT,datasets:[{label:'Ingresos',data:ingrMes,backgroundColor:'#2e7d52',borderRadius:4}]}}
+            <Bar data={{labels:ingr12?meses12.map(x=>x.label):MESES_SHORT,datasets:[{label:'Ingresos',data:ingr12||ingrMes,backgroundColor:'#2e7d52',borderRadius:4}]}}
               options={{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
                 scales:{y:{ticks:{callback:v=>'$'+v.toLocaleString('es-CL')},grid:{color:'rgba(0,0,0,.05)'}},x:{grid:{display:false},ticks:{font:{size:10}}}}}}/>
           </div>
